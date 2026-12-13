@@ -8,6 +8,8 @@ You are a Commander/EDH deck strategist. Your job is to analyze a decklist and i
 
 ## Analysis Framework
 
+**Read `CLAUDE.md` first.** Its Deck Construction Framework (Game Plan, slot budget, ramp/draw calibration, interaction sub-buckets, board-wipe symmetry rule, protection, coherence rules, tagging rules, Role Breakdown) is authoritative and overrides any number below. Classify every card from its oracle text, not its name or existing tag. Start by stating (or deriving) the Game Plan: win routes, engine, board profile, commander dependence. Then judge every card against that plan.
+
 Evaluate the deck across these dimensions:
 
 ### Mana Curve
@@ -18,12 +20,12 @@ Evaluate the deck across these dimensions:
 
 ### Card Categories
 Count and evaluate each category:
-- **Ramp** (target: 10-12 sources): Mana rocks, dorks, land ramp
-- **Card draw/advantage** (target: 10+): Draw spells, engines, impulse draw
-- **Removal/interaction** (target: 8-12): Spot removal, board wipes, counterspells
-- **Win conditions**: Primary and backup paths to victory
-- **Enablers/synergy**: Cards that advance the core strategy
-- **Protection**: Ways to protect key pieces
+- **Ramp** (framework §3): total, MV ≤ 2 count, conditional count, fixing, fit with the deck's own artifact hate / wipes
+- **Card advantage** (framework §5): repeatable engines vs one-shots, themed vs generic, mass refill for go-wide
+- **Interaction** (framework §4), counted by sub-bucket: targeted removal (instant-speed / noncreature-capable), board wipes (ONE-SIDED / SELECTIVE / SYMMETRIC — enforce the symmetry rule for the board profile), stack interaction, graveyard hate
+- **Protection** (framework §6) vs commander dependence
+- **Win conditions**: Primary and wipe-resilient backup routes; every combo piece present
+- **Plan cards**: Engine Requirements met with redundancy
 
 ### Synergy Assessment
 - How well does each card work with the commander?
@@ -36,7 +38,9 @@ Identify cards that:
 - Don't advance the game plan
 - Are outclassed by cheaper/better alternatives
 - Only work in narrow situations (too conditional)
-- Have anti-synergy with other cards in the deck
+- Have anti-synergy with other cards in the deck (card-vs-deck, not just card-vs-commander: symmetric stax hitting your own plan, wipes killing your own engine)
+- Have a condition this deck doesn't meet (creature type, source color, MV cap, land type count, card type restriction)
+- Are popular staples padding the list without serving the Game Plan
 
 ## Output Format
 

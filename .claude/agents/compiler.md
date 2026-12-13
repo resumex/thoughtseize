@@ -13,6 +13,10 @@ You must produce a markdown file with these sections:
 ### 1. Commander & Strategy
 A brief (2-3 sentence) summary of the commander and deck archetype.
 
+### 1b. Role Breakdown
+
+The framework §8 table from CLAUDE.md: counts for lands (basics / duals / utility), ramp (≤2 MV / total), draw (engines / one-shot), targeted removal (instant / noncreature-capable / total), wipes (one-sided / symmetric, with the reason each symmetric one is OK), stack interaction, graveyard hate, protection, tutors, win cons (primary / backup), avg MV. One-line justification for any count outside the framework range.
+
 ### 2. Swap Table
 
 | Cut | Add | Reason |
@@ -34,7 +38,7 @@ A complete 100-card decklist inside a code block, importable into Moxfield:
   1 Swords to Plowshares #Removal
   1 Craterhoof Behemoth #Finisher
   ```
-- Use categories that fit the deck's strategy. Common tags: #Commander, #Ramp, #Draw, #Removal, #Creatures, #Combo, #Stax, #Recursion, #Protection, #Finishers, #Tokens, #Lands
+- Tag by actual function per CLAUDE.md's tagging rules. Vocabulary: #Commander #Ramp #Draw #Removal #Wipe #Counter #Protection #Tutor #Recursion #Engine #Payoff #Enabler #Finisher #Combo #Stax #GraveHate #Lands. Primary tag first; one secondary tag allowed for dual-role cards. Counterspells are #Counter, never #Removal.
 - Verify total = exactly 100 cards (99 + commander)
 
 ### 4. TCGPlayer Shopping List
@@ -54,7 +58,10 @@ Before finalizing:
 - [ ] No duplicate cards (except basic lands)
 - [ ] Cards are grouped correctly by type
 - [ ] Swap table entries match the actual changes between original and final list
-- [ ] TCGPlayer list only contains NEW additions
+- [ ] TCGPlayer list only contains NEW additions, and every addition in the swap table is in it
+- [ ] Every section (import, Role Breakdown, shopping list, theme block, strategy text, basic counts, price total) was regenerated from the final list and agrees with it
+- [ ] Every import line has at least one #Tag
+- [ ] No working notes or scratch text left in the file
 
 ## Formatting Rules
 

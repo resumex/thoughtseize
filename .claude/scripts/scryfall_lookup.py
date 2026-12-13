@@ -72,21 +72,59 @@ def extract_card(c):
     }
 
 
+def fetch_named(name):
+    """Exact name match first; fall back to fuzzy only if exact fails.
+
+    Fuzzy alone can resolve a real card name to a different card (e.g. "Wheel of
+    Fortune" -> "Naktamun Lorespinner // Wheel of Fortune").
+    """
+    # /cards/named?exact also matches DFC face names and can prefer the DFC, so
+    # use an exact-name search and pick the card whose full name matches.
+    clean = name.replace('"', '').strip()
+    sdata = fetch(f"{API_BASE}/cards/search?q={quote('!\"' + clean + '\"')}")
+    candidates = sdata.get("data", []) if sdata.get("object") != "error" else []
+    if candidates:
+        for c in candidates:
+            if c.get("name", "").lower() == clean.lower():
+                return c
+        for c in candidates:  # front-face name given for a DFC / split card
+            if c.get("name", "").lower().startswith(clean.lower() + " //"):
+                return c
+        return candidates[0]
+    time.sleep(RATE_LIMIT_DELAY)
+    return fetch(f"{API_BASE}/cards/named?fuzzy={encode_name(name)}")
+
+
 def lookup_named(names):
     results = []
     for i, name in enumerate(names):
         if i > 0:
             delay = BATCH_DELAY if i % BATCH_SIZE == 0 else RATE_LIMIT_DELAY
             time.sleep(delay)
-        encoded = encode_name(name)
-        url = f"{API_BASE}/cards/named?fuzzy={encoded}"
-        data = fetch(url)
-        results.append(extract_card(data))
+        results.append(extract_card(fetch_named(name)))
     return results
+
+
+def known_price(prices):
+    """Best-known USD price for a printing (nonfoil, then foil, then etched), or None."""
+    for key in ("usd", "usd_foil", "usd_etched"):
+        val = (prices or {}).get(key)
+        if val:
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                continue
+    return None
 
 
 def search(query, limit=30, max_price=None):
     results = []
+    if max_price is not None:
+        # Filter server-side: Scryfall matches a card if ANY printing has a USD
+        # price <= N, and excludes cards with no USD price at all (e.g. Reserved
+        # List cards that only have tix prices). A client-side check on the
+        # default printing alone lets unpriced cards through.
+        query = f"({query}) usd<={max_price:g}"
     encoded = quote(query)
     url = f"{API_BASE}/cards/search?q={encoded}"
     while url:
@@ -94,11 +132,12 @@ def search(query, limit=30, max_price=None):
         if data.get("object") == "error":
             return [{"error": data.get("details", "Search failed")}]
         for card in data.get("data", []):
-            if max_price is not None:
-                price_str = card.get("prices", {}).get("usd")
-                if price_str and float(price_str) > max_price:
-                    continue
-            results.append(extract_card(card))
+            entry = extract_card(card)
+            if max_price is not None and known_price(card.get("prices")) is None:
+                # Scryfall matched a printing <= N, but the printing it returned
+                # shows no price. Flag it so callers price it with `cheapest`.
+                entry["price_note"] = f"returned printing unpriced; a printing <= ${max_price:g} exists"
+            results.append(entry)
             if limit and len(results) >= limit:
                 return results
         if data.get("has_more") and data.get("next_page"):
@@ -122,28 +161,41 @@ def cheapest(names):
         if i > 0:
             delay = BATCH_DELAY if i % BATCH_SIZE == 0 else RATE_LIMIT_DELAY
             time.sleep(delay)
-        encoded = encode_name(name)
-        url = f"{API_BASE}/cards/named?fuzzy={encoded}"
-        data = fetch(url)
+        data = fetch_named(name)
         if data.get("object") == "error":
             results.append({"name": name, "error": data.get("details", "Not found")})
             sys.stderr.write(f"[{i+1}/{len(names)}] {name}: ERROR\n")
             continue
-        price_str = data.get("prices", {}).get("usd") or data.get("prices", {}).get("usd_foil") or "0"
-        try:
-            price = float(price_str)
-        except (ValueError, TypeError):
-            price = 0
+        card = data
+        price = known_price(data.get("prices"))
+        if price is None:
+            # Default printing is unpriced — find the cheapest printing that has a USD price.
+            time.sleep(RATE_LIMIT_DELAY)
+            # Pin to this card's oracle_id so a name search can't drift to a different card.
+            q = quote(f'oracleid:{data.get("oracle_id", "")} (usd>0 or usdfoil>0)')
+            pdata = fetch(f"{API_BASE}/cards/search?q={q}&unique=prints&order=usd&dir=asc")
+            for p in pdata.get("data", []) if pdata.get("object") != "error" else []:
+                p_price = known_price(p.get("prices"))
+                if p_price is not None:
+                    card, price = p, p_price
+                    break
         entry = {
-            "name": data.get("name", ""),
-            "set": data.get("set", ""),
-            "collector_number": data.get("collector_number", ""),
+            "name": card.get("name", ""),
+            "set": card.get("set", ""),
+            "collector_number": card.get("collector_number", ""),
             "price": price,
         }
+        if price is None:
+            entry["price_unknown"] = True
+            sys.stderr.write(f"[{i+1}/{len(names)}] {entry['name']}: PRICE UNKNOWN (no USD price on any printing)\n")
+        else:
+            sys.stderr.write(f"[{i+1}/{len(names)}] {entry['name']}: {entry['set']} #{entry['collector_number']} ${price:.2f}\n")
         results.append(entry)
-        sys.stderr.write(f"[{i+1}/{len(names)}] {entry['name']}: {entry['set']} #{entry['collector_number']} ${price:.2f}\n")
-    total = sum(r.get("price", 0) for r in results if "price" in r)
+    total = sum(r["price"] for r in results if r.get("price") is not None)
+    unknown = [r["name"] for r in results if r.get("price_unknown")]
     sys.stderr.write(f"\nTotal: ${total:.2f}\n")
+    if unknown:
+        sys.stderr.write(f"WARNING: {len(unknown)} card(s) have no USD price and are NOT in the total: {', '.join(unknown)}\n")
     return results
 
 

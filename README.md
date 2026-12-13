@@ -27,23 +27,25 @@ Then inside Claude Code:
 
 ## How It Works
 
-`/build-deck` runs 6 agents across 6 phases:
+Both pipelines apply the **Deck Construction Framework** in `CLAUDE.md`: a written Game Plan (win routes, engine, board profile, commander dependence), a per-deck slot budget, ramp/draw calibrated to the curve and plan, interaction counted by sub-bucket with a board-wipe symmetry rule, protection scaled to commander dependence, and coherence rules against "good stuff" padding.
+
+`/build-deck` phases:
 
 0. **Validate** — confirms the commander is legal via Scryfall
-1. **Research** — 3 agents run in parallel, each searching different angles to avoid overlapping results:
-   - *EDHRec + Synergy* — pulls top synergy cards and staples from EDHRec, cross-references with Scryfall
-   - *Mechanic Payoffs* — finds cards that specifically exploit the commander's unique ability
-   - *Infrastructure* — sources draw, ramp, removal, and lands for the color identity
-2. **Build** — reads all research files and assembles a 100-card list, validating every card against Scryfall
-3. **Analyze** — independent audit for nonbos, dead cards, category imbalance, and mana base issues
-4. **Price & Compile** — prices the deck, swaps cards if over budget, and writes the final output file
+0.5. **Game Plan** — a strategist writes the plan, slot budget, interaction profile, engine requirements, and targeted search briefs
+1. **Research** — 4 agents in parallel: EDHRec + synergy, mechanic payoffs + win cons, ramp + card advantage, interaction + protection + mana base
+2. **Build** — assembles the 100 in plan order (engine → ramp → draw → interaction → protection → lands → more plan), validating every card against Scryfall
+2.5. **Coherence critic** — a fresh-eyes read with no research context flags off-plan cards; up to 2 revision passes
+3. **Framework audit** — recounts every role bucket from oracle text, enforces wipe symmetry, conditions, nonbos, and the mana base
+4. **Price & Compile** — prices the deck, makes same-role budget swaps, and writes the final file
 5. **Summary** — reports the deck to the user
 
-`/update-deck` follows the same pattern: 2 research agents analyze the existing list for weaknesses, a swap builder proposes upgrades, a swap analyst validates the changes, and a pricer compiles the result.
+`/update-deck` runs a Game Plan + framework audit on the existing list first, then spends swaps in priority order (broken cards → framework deficits → off-plan cards → mana base → raw power) with anti-drift rules so updates don't erode the deck's structure.
 
 ## Output
 
 Each deck produces a markdown file in `decks/` containing:
+- **Role Breakdown** — counts per role bucket vs the deck's targets
 - **Moxfield Import** — 100-card list with `#Tag` categories, copy-paste ready
 - **TCGPlayer Shopping List** — cards with set codes and collector numbers
 - **Theme metadata** — machine-readable block so `/update-deck` knows which cards are theme-critical

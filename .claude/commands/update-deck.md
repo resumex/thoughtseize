@@ -1,6 +1,6 @@
 # Update Deck
 
-Analyze an existing decklist and produce an optimized version with recommended swaps.
+Analyze an existing decklist against the Deck Construction Framework and produce an optimized version with recommended swaps.
 
 ## Usage
 
@@ -24,6 +24,7 @@ Parse from `$ARGUMENTS`:
 - **Budget** (optional but ask if missing): Budget for upgrades/replacements in USD. Keyword: `budget:<value>`
 - **Cuts** (optional, default 10-15): Maximum number of swaps to suggest. Keyword: `cuts:<value>`
 - **Bling** (optional, default: no): Whether to look up premium printings. Keyword: `bling:yes`
+- **Owned** (optional): Cards the user already owns, separated by `;`. Keyword: `owned:"Cyclonic Rift;Smothering Tithe"`. Owned additions cost $0 against the budget and are left off the shopping list. If the user mentions owning a card mid-run, add it to this list.
 
 ## Missing Information Protocol
 
@@ -36,6 +37,19 @@ If source is not provided or `$ARGUMENTS` is empty, use AskUserQuestion to gathe
 4. Any specific concerns or focus areas (mana base, win conditions, interaction, etc.)
 
 If only the budget is missing, ask for it before starting the pipeline.
+
+## The Framework
+
+Every phase applies the **Deck Construction Framework** in `CLAUDE.md`. Agents MUST read `CLAUDE.md` with the Read tool first. An update is judged by whether the post-swap deck executes its Game Plan better and meets the framework — not by whether the added cards are individually stronger.
+
+**Swap priority order** (the Swap Builder spends the swap count in this order):
+1. **Broken things**: nonbos, cards whose condition the deck can't meet, wipes that violate the symmetry rule for the board profile, illegal/off-identity cards
+2. **Framework deficits**: any Role Breakdown bucket below its Slot Budget (interaction sub-buckets, protection, ramp at MV ≤ 2, draw engines, graveyard hate, win-route backup), land count / color sources / tapland or colorless-land excess
+3. **Off-plan goodstuff → on-plan cards** in the same role (framework §7)
+4. **Mana base tier upgrades** within budget
+5. **Raw power upgrades** — only with leftover swaps, and only within the same role and similar MV
+
+**Anti-drift rules**: Updates must not (a) drop any bucket below target, (b) raise avg MV above the framework range, (c) lower the land count below the Slot Budget, (d) add tutors beyond the cap, or (e) replace Plan cards with generic staples. Every cut is replaced with a card of the same primary role unless the cut fixes an over-target bucket and the add fixes an under-target bucket.
 
 ## Orchestration Pipeline
 
@@ -53,11 +67,13 @@ Execute this pipeline. All phases run silently — no user interaction after sta
 4. NEVER chain commands with `&&` or `;` — compound commands trigger permission prompts. Run each command as a separate Bash call.
 5. Use `--limit N` to cap search results. Use `--max-price N` to filter by price.
 6. The scripts handle ALL filtering — never write custom Python to parse results.
+7. Prefer Scryfall oracle tags (`otag:removal`, `otag:board-wipe`, `otag:sweeper-one-sided`, `otag:ramp`, `otag:card-advantage`, etc. — list in CLAUDE.md) plus `order:edhrec` for role searches; this beats alphabetical `o:` text matching.
 
 Examples:
 ```bash
 python3 .claude/scripts/scryfall_lookup.py named "Sol Ring"
 echo "id<=ub o:draw f:commander" | python3 .claude/scripts/scryfall_lookup.py search --limit 15 --max-price 10
+echo "id<=wg otag:sweeper-one-sided f:commander order:edhrec" | python3 .claude/scripts/scryfall_lookup.py search --limit 20 --max-price 10
 echo "Karumonix, the Rat King" | python3 .claude/scripts/edhrec_lookup.py commander
 python3 .claude/scripts/scryfall_lookup.py cheapest "Sol Ring" "Arcane Signet"
 ```
@@ -68,95 +84,72 @@ Run directly — do NOT spawn an agent for this phase.
 
 **Step 1 — Load the decklist**:
 - **File source**: Read the file with the Read tool. Extract card names from the Moxfield Import code block (lines like `1 Card Name #Tag` → extract `Card Name`). The `#Commander` tagged card is the commander.
-- **Also extract the Theme section** if present (the `theme` code block). Parse the `archetype`, `strategy`, `key_mechanics`, and `protected_cards` fields. These will be passed to research agents so they know which cards are theme-critical and should not be cut.
+- **Also extract the Theme section** if present (the `theme` code block): `archetype`, `strategy`, `board_profile`, `commander_dependence`, `win_routes`, `vulnerabilities`, `key_mechanics`, `slot_budget`, `protected_cards`. Older files may lack the Game Plan fields — Phase 0.5 fills them in.
 - **Paste source**: Prompt user to paste, then parse each line (`1 Card Name` or `1 Card Name #Tag` or `1 Card Name (SET) number`).
 - **URL source**: Fetch via `curl -s "https://api2.moxfield.com/v3/decks/all/<deck_id>"` (extract deck_id from URL). Parse the JSON for mainboard card names and commander.
 
-**Step 2 — Write parsed decklist**:
-```bash
-mkdir -p tmp
-```
-Use the Write tool to save the parsed card list to `tmp/current_decklist.txt` — one card per line, commander marked with `## Commander` header at top. If a Theme section was found, append it at the bottom under a `## Theme` header so research agents can read it.
+**Step 2 — Write parsed decklist**: `mkdir -p tmp` (its own Bash call), then use the Write tool to save the card list to `tmp/current_decklist.txt` — one card per line with its existing tags, commander under a `## Commander` header at top. If a Theme section was found, append it at the bottom under `## Theme`.
 
-**Step 3 — Validate commander**:
-```bash
-python3 .claude/scripts/scryfall_lookup.py named "Commander Name"
-```
-Validate: exists, `legalities.commander == "legal"`, type_line has "Legendary Creature" or oracle_text has "can be your commander", not banned.
+**Step 3 — Validate commander**: `python3 .claude/scripts/scryfall_lookup.py named "Commander Name"`. Validate: exists, `legalities.commander == "legal"`, type_line has "Legendary Creature" or oracle_text has "can be your commander", not banned. If validation fails, stop and report. On success, extract: full name, color_identity, oracle_text, mana_cost, cmc.
 
-If validation fails, stop and report. On success, extract: full name, color_identity, oracle_text, mana_cost, cmc.
+### Phase 0.5: Game Plan + Framework Audit (1 agent)
+
+Spawn ONE agent (model: "opus"):
+
+**Agent — Strategist / Auditor**:
+- Prompt: commander name, oracle text, color identity, budget, swap count, user focus areas (if any), BASH COMMAND RULES
+- Read `CLAUDE.md` and `tmp/current_decklist.txt`
+- **Look up EVERY card in the deck via Scryfall** (`named`, batches of 20) — the audit must be based on oracle text, not names or existing tags
+- **Game Plan**: If the Theme section has Game Plan fields, verify them against the actual list (does each claimed win route / engine have cards that do it?). If missing or wrong, derive them from the commander's FULL oracle text (every clause) and the deck's contents, respecting the stated `archetype`/`strategy`/`protected_cards`. Record any strategy claim with no supporting cards.
+- **Recount the Role Breakdown from oracle text** (framework §8), retagging mis-tagged cards. Compute every sub-bucket: ramp (MV ≤ 2, conditional, fixing), draw (engines / one-shot / themed), targeted removal (instant / noncreature-capable), wipes (ONE-SIDED / SELECTIVE / SYMMETRIC vs the board profile), stack interaction, graveyard hate, protection, tutors, win routes, avg MV, MV 6+ count
+- **Condition check**: For every card with a condition (tribal type, color of source, MV cap, "if you control X", "whenever a [type]…"), verify the deck actually meets it. List cards that don't.
+- **Nonbo check**: Card-vs-commander AND card-vs-deck conflicts (symmetric stax hitting your own plan, artifact wipes in an artifact deck, graveyard exile in a graveyard deck, cost-increase/−X effects killing your own tokens). Verify a suspected nonbo isn't actually a combo enabler.
+- **Mana base audit**: land count vs Slot Budget, color sources vs pips, tapland count, colorless land count, utility land count, basic count vs basic-search ramp, missing dual tiers the budget allows (shock, pain, check, fast, etc.)
+- Write `tmp/game_plan.md` with sections: `## Game Plan`, `## Slot Budget` (targets with reasons), `## Interaction Profile`, `## Engine Requirements`, `## Nonbo Watchlist` (same format as `/build-deck` Phase 0.5)
+- Write `tmp/audit.md` with sections:
+  - `## Role Breakdown` — actual vs target per bucket, DEFICIT/EXCESS markers
+  - `## Broken` — nonbos, unmet conditions, symmetry-rule violations, unsupported strategy claims
+  - `## Off-plan cards` — cards failing framework §7 (never protected cards unless broken)
+  - `## Mana base` — issues + land tier gaps
+  - `## Search Briefs` — 3-6 Scryfall queries per research agent below, aimed at the deficits
 
 ### Phase 1: Research (2 agents, parallel)
 
-Spawn BOTH agents in a SINGLE message. Each reads the current decklist from file and writes findings to a file.
+Spawn BOTH agents in a SINGLE message. Each reads `CLAUDE.md`, `tmp/current_decklist.txt`, `tmp/game_plan.md`, and `tmp/audit.md` first.
 
-**Research file format**: One line per card — `- Card Name {mana_cost} — reason` (5-10 words max per card). Be comprehensive but dense. No filler text, no explanatory paragraphs.
+**Research file format**: One line per card — `- Card Name {mana_cost} — role — reason` (5-10 words; state HOW it serves the Game Plan or which deficit it fixes).
 
-**Scryfall search coverage**: Scryfall returns results alphabetically, so `--limit 15` only gets A-E cards. To get full-alphabet coverage, run multiple searches with different criteria, sort orders, or keyword variations. Aim for 20-30 unique candidates per agent across all searches.
-
-**Agent A — EDHRec + Synergy Analysis** (model: "haiku"):
-- Prompt: commander name, oracle text, color identity, budget, swap count, theme info (if available), BASH COMMAND RULES
-- Read `tmp/current_decklist.txt` using the Read tool
-- **If a `## Theme` section exists at the bottom of the file**, read and respect it:
-  - Cards listed in `protected_cards` should NOT be suggested as cuts unless they are actual nonbos with the commander
-  - Use the `strategy` and `key_mechanics` fields to understand the deck's intent when evaluating synergy
+**Agent A — Synergy + Plan Upgrades** (model: "haiku"):
 - Query EDHRec: `python3 .claude/scripts/edhrec_lookup.py commander "Commander Name"`
-- Cross-reference EDHRec data against current decklist:
-  - High-synergy cards NOT in the deck → potential additions
-  - Cards in the deck with low/no EDHRec synergy → potential cuts (but NOT protected cards)
-- Run 3-4 Scryfall searches for gap-filling cards with `--limit 20 --max-price N`, varying search terms to avoid alphabetical overlap
-- Analyze the commander's specific mechanic and flag cards in the current list that don't meaningfully interact with it (nonbos, dead cards, conditional effects that rarely trigger)
-- Use the Write tool to save to `tmp/research_additions.md`:
-  - **Potential additions**: top 25-30 cards (name, mana cost, 5-10 word reason, explain the specific synergy with the commander)
-  - **Potential cuts**: bottom 10-15 cards from current list (name, why it's weak or off-theme). Never suggest cutting a protected card unless it's a confirmed nonbo.
-  - **Nonbos/dead cards**: any cards that actively conflict with the commander's strategy (protected cards CAN appear here if they genuinely conflict)
+- Cross-reference: high-synergy cards NOT in the deck that fill Engine Requirements or win routes; on-plan replacements for every card in `## Off-plan cards` (same role)
+- Run Search Brief A with `--limit 20 --max-price N`
+- Never suggest cutting a protected card unless it's listed under `## Broken`
+- Write `tmp/research_additions.md`: `## Plan additions`, `## On-plan replacements` (cut → add, same role)
 
-**Agent B — Mana Base + Interaction Audit** (model: "sonnet"):
-- Prompt: commander name, color identity, budget, BASH COMMAND RULES
-- Read `tmp/current_decklist.txt` using the Read tool
-- Analyze the current mana base from card names:
-  - Count lands, basics, duals, utility lands
-  - Estimate color ratio from known land names
-  - Identify taplands that could be upgraded
-- Analyze removal/interaction package from card names
-- **Ramp audit**: Identify every ramp card in the list. Flag conditional ramp (e.g., "if opponent controls more lands") separately from unconditional ramp. If the deck has more than 2 conditional ramp sources, flag this as a problem.
-- Run 2-3 Scryfall searches for upgrade lands/removal with `--limit 20 --max-price N`, varying search terms for coverage
-- Use the Write tool to save to `tmp/research_fixes.md`:
-  - Mana base summary (land count, basic count, issues)
-  - Ramp audit results (conditional vs unconditional breakdown)
-  - Up to 5 land swap recommendations (cut X → add Y, one-line reason)
-  - Up to 3 removal swap recommendations if interaction is weak
-  - Up to 3 ramp swap recommendations if conditional ramp is excessive
+**Agent B — Infrastructure + Mana Base** (model: "sonnet"):
+- Fill every DEFICIT in the Role Breakdown using Search Brief B: interaction by sub-bucket (allowed wipe types only), protection, MV ≤ 2 ramp, themed draw engines, graveyard hate
+- Replacements for every card under `## Broken`, same role
+- Mana base: specific land swaps (cut X → add Y) to fix color sources, taplands, colorless excess, and tier gaps; price candidates with `python3 .claude/scripts/scryfall_lookup.py cheapest "Land1" ...`
+- Write `tmp/research_fixes.md`: `## Deficit fills` (by bucket), `## Broken-card replacements`, `## Land swaps`
 
-### Phase 2: Build Swaps + Validate (1 agent)
+### Phase 2: Build Swaps (1 agent)
 
 Spawn ONE agent (model: "sonnet"):
 
 **Agent — Swap Builder**:
-- Prompt: commander name, oracle text, color identity, budget, swap count (from `cuts` parameter), BASH COMMAND RULES
-- Read ALL THREE files using the Read tool:
-  - `tmp/current_decklist.txt` (current deck)
-  - `tmp/research_additions.md` (synergy gaps + potential cuts)
-  - `tmp/research_fixes.md` (mana base + removal fixes)
-- Build the swap list:
-  - Prioritize cuts: lowest synergy + highest CMC + weakest effect first
-  - Match each cut with the best available replacement from research
-  - Respect the requested swap count
-  - Maintain or improve category balance (don't gut ramp or draw)
-  - Apply mana base upgrades from research_fixes
-- **Validate ALL new additions via Scryfall** before finalizing:
-  - Run `python3 .claude/scripts/scryfall_lookup.py named "Card1" "Card2" ...` for all additions in a batch
-  - Read each card's full oracle_text to confirm it actually does what you expect
-  - Verify color_identity is within the commander's colors
-  - If a card doesn't fit, find a replacement from research or via Scryfall search
-- **Self-validate**:
-  - Post-swap deck is exactly 100 cards
-  - No duplicate card names
-  - All new cards confirmed within color identity via Scryfall results
-  - Category balance maintained
-- Use the Write tool to save to `tmp/swap_plan.md`:
-  - Swap table: `| Cut | Add | Reason |` (one row per swap)
-  - Complete post-swap decklist (one card per line, grouped by `## Category`)
+- Prompt: commander name, oracle text, color identity, budget, swap count (from `cuts`), BASH COMMAND RULES
+- Read `CLAUDE.md`, `tmp/current_decklist.txt`, `tmp/game_plan.md`, `tmp/audit.md`, `tmp/research_additions.md`, `tmp/research_fixes.md`
+- Spend the swap count in the **swap priority order** above and obey the **anti-drift rules**. If the swap count is too small to fix all Broken + Deficit items, fix those first and list the rest as "deferred" — don't spend swaps on power upgrades while deficits remain.
+- **Validate ALL additions via Scryfall** (`named`): oracle text does what you claim, conditions are met by this deck, color identity OK, not a reskin of a card already in the deck
+- **Budget tracking — never cut on a guess**: Price all additions with `cheapest` (owned cards $0) and keep a running upgrade total against the budget. Never skip a better addition "for budget" unless the real running total would exceed it. List every addition you wanted but skipped (for cost or swap count) under `## Upgrade Candidates` (`cut X → add Y — $price — tier`)
+- **Self-validate**: exactly 100 cards, no duplicates, recompute the Role Breakdown — every bucket at/above target or justified, avg MV in range, land count ≥ Slot Budget
+- Write `tmp/swap_plan.md`:
+  - Swap table: `| Cut | Add | Role | Reason |` (one row per swap; Reason names the priority tier: Broken / Deficit / On-plan / Mana / Power)
+  - `## Deferred` — issues not fixed due to swap count
+  - Complete post-swap decklist (`1 Card Name #Tag [#Tag2]`, grouped by `## Category`)
+  - `## Role Breakdown` — before → after per bucket
+  - `## Budget` — running upgrade total, budget, headroom
+  - `## Upgrade Candidates` — ranked same-role pairs not applied
 
 ### Phase 3: Swap Analyst (1 agent)
 
@@ -164,19 +157,13 @@ Spawn ONE agent (model: "opus"):
 
 **Agent — Swap Analyst**:
 - Prompt: commander name, oracle text, color identity, budget, BASH COMMAND RULES
-- Read `tmp/swap_plan.md` using the Read tool
-- **Validate every new addition via Scryfall** in batches of 20:
-  - `python3 .claude/scripts/scryfall_lookup.py named "Card1" "Card2" ...`
-  - Verify each card exists, is Commander-legal, and is within color identity
-  - Read oracle_text and confirm the card actually does what it's included for
-- **Synergy audit**: For each new addition, verify it meaningfully interacts with the commander's ability. Flag additions that are generically good but don't leverage the commander.
-- **Category balance check**: Verify the post-swap deck maintains healthy category balance (ramp 10-12, draw 10-12, removal 8-12). Flag if any category got gutted by the swaps.
-- **Ramp quality check**: Verify all ramp in the post-swap list is unconditional (flag conditional ramp).
-- **Dead card / nonbo check**: Look for cards in the post-swap list that conflict with the commander or with newly added cards.
-- Write findings to `tmp/swap_review.md`:
-  - List of problems found (card name + issue)
-  - Suggested fixes for each problem
-- If problems are found, update `tmp/swap_plan.md` with fixes (read it, apply corrections, write it back)
+- Read `CLAUDE.md`, `tmp/game_plan.md`, `tmp/audit.md`, `tmp/swap_plan.md`
+- **Validate every addition via Scryfall** (batches of 20): exists, Commander-legal, in identity, does what it's included for, conditions met
+- **Recount the post-swap Role Breakdown yourself** from oracle text; enforce all framework buckets, the board-wipe symmetry rule, protection vs commander dependence, win routes (primary + wipe-resilient backup), curve, land count and color sources
+- **Verify the swap order was respected**: no Power swaps while Broken/Deficit items remain; no Plan card replaced by a generic staple; no protected card cut unless Broken
+- **Nonbo check** across the whole post-swap list, including new additions vs existing cards
+- Write `tmp/swap_review.md`: problems + fixes
+- If problems are found, update `tmp/swap_plan.md` with fixes (read, apply, rewrite the Role Breakdown, write back)
 
 ### Phase 4: Price + Compile (1 agent)
 
@@ -184,58 +171,61 @@ Spawn ONE agent (model: "haiku"):
 
 **Agent — Pricer + Compiler**:
 - Prompt: commander name, budget, bling flag, output filename (same as source file if updating, or slugified commander name), BASH COMMAND RULES
-- Read `tmp/swap_plan.md` using the Read tool
-- **Price ONLY the new additions** (not the full deck) in batches of 20:
+- Read `tmp/swap_plan.md` and `tmp/game_plan.md`
+- **Price ONLY the new additions** in batches of 20:
   - Default: `python3 .claude/scripts/scryfall_lookup.py cheapest "Card1" "Card2" ...`
   - Bling: `python3 .claude/scripts/best_printing.py "Card1" "Card2" ...`
-- If total upgrade cost exceeds budget:
-  - Flag which additions are over-budget
-  - Search for cheaper alternatives with `--limit 5 --max-price N`
-  - Swap and re-price only the changed cards
-- **Compile the final markdown file** to the `decks/` directory (create it if it doesn't exist with `mkdir -p decks`):
-  1. **Commander & Strategy**: 2-3 sentence summary
-  2. **Theme** section — if the source deck already had a `theme` block, preserve it and update `protected_cards` to reflect any swaps made. If no theme block existed, generate one based on the deck's strategy. Format:
+- If total upgrade cost exceeds budget: drop Power and Mana-tier swaps first, then On-plan swaps; keep Broken and Deficit fixes, using cheaper same-role alternatives (`--limit 5 --max-price N`) if needed. Re-price only changed cards.
+- If total upgrade cost is under 85% of budget: within the requested swap count, upgrade already-planned swaps to the better (pricier) same-role option recorded in `## Upgrade Candidates` while staying ≤ budget. Don't add swaps beyond the `cuts` count; instead list the remaining candidates with prices under "Further upgrades" in the output.
+- Owned cards are priced $0 and noted as "already owned", not put in the shopping list.
+- **Compile the final markdown file** to `decks/` (`mkdir -p decks` first):
+  1. **Commander & Strategy**: 2-3 sentence summary (must match the actual list — no claims about cards that aren't in it)
+  2. **Theme** section — preserve the existing block, add/update the Game Plan fields from `tmp/game_plan.md`, and update `protected_cards` for any swaps. Format:
      ````
      ```theme
      commander: Full Commander Name
      archetype: one-word archetype
      strategy: 1-2 sentence core game plan
+     board_profile: creature-go-wide | creature-tall | noncreature | graveyard | group-hug/politics
+     commander_dependence: high | medium | low
+     win_routes:
+       - primary: how the deck wins
+       - backup: second route (wipe-resilient)
+     vulnerabilities:
+       - what beats this deck
      key_mechanics:
        - mechanic 1
-       - mechanic 2
+     slot_budget: {lands: N, ramp: N, draw: N, interaction: N, protection: N}
      protected_cards:
        - Card Name — why this card is essential to the theme
      ```
      ````
      Include 10-15 theme-critical cards in `protected_cards` (not generic staples).
-  3. **Swap Table**:
-     ```
-     | Cut | Add | Reason |
-     |-----|-----|--------|
-     ```
-     Include set code + collector number + finish marker for additions.
-  4. **Moxfield Import**: complete post-swap 100-card decklist in a code block
-     - Format: `1 Card Name #Tag` (no set codes unless bling)
-     - Tags: functional categories (#Commander, #Ramp, #Draw, #Removal, #Creatures, etc.)
+  3. **Role Breakdown**: post-swap framework §8 table (with before → after)
+  4. **Swap Table**: `| Cut | Add | Role | Reason |` with set code + collector number + finish marker for additions; then `## Deferred` items if any
+  5. **Moxfield Import**: complete post-swap 100-card decklist in a code block
+     - Format: `1 Card Name #Tag [#Tag2]` (no set codes unless bling)
      - If bling: `1 Card Name (SET) collector_number #Tag`
-  5. **TCGPlayer Shopping List**: ONLY the new additions
+  6. **TCGPlayer Shopping List**: ONLY the new additions
      - Format: `1 Card Name [SET] collector_number`
      - If set code unlikely to resolve on TCGPlayer, omit it and add to a Printing guide table
-- **Verify total = exactly 100 cards** before writing
+- **Verify total = exactly 100 cards** before writing.
+- **Consistency pass** (after any budget swap): regenerate EVERY section from the final list — the swap table, Moxfield import, Role Breakdown, shopping list, basic land counts, protected_cards, strategy text, and price total must all agree. The shopping list contains exactly the swap table's additions; every card named in the strategy/theme is in the list; every import line has at least one `#Tag`. Remove any working notes or scratch text — the file is a deliverable.
 - Include total upgrade cost at the top
 
 ### Phase 5: Summary (orchestrator)
 
 Read the output file. Present to the user:
-- Number of swaps made
-- Total upgrade cost vs budget
+- Number of swaps made, grouped by priority tier (Broken / Deficit / On-plan / Mana / Power)
+- Role Breakdown before → after for buckets that changed
+- Total upgrade cost vs budget (owned cards noted), remaining headroom, and the top "further upgrades"
 - Card count verification (must be 100)
-- Key improvements (what got better: curve, synergy, mana base, interaction)
+- Deferred issues, if any
 - Path to the output file
 
 ## Error Recovery
 
-- If a card fails validation, find a replacement via Scryfall search with similar criteria
+- If a card fails validation, find a replacement via Scryfall search with similar criteria and the same role
 - If EDHRec returns no data (new commander), rely more heavily on Scryfall searches by color/type/keyword
 - If budget is impossible (upgrades require expensive pieces), warn the user and suggest a realistic minimum
 - If rate-limited by Scryfall, wait and retry — do not skip validation
