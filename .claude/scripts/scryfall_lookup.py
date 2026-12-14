@@ -19,6 +19,7 @@ Outputs JSON to stdout. Respects Scryfall rate limits.
 """
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -124,13 +125,23 @@ def search(query, limit=30, max_price=None):
         # price <= N, and excludes cards with no USD price at all (e.g. Reserved
         # List cards that only have tix prices). A client-side check on the
         # default printing alone lets unpriced cards through.
-        query = f"({query}) usd<={max_price:g}"
+        # Display options (order:, dir:, unique:, prefer:, display:) are not
+        # allowed inside parentheses, so pull them out before wrapping.
+        display_re = re.compile(r'(?<!\S)-?(order|dir|unique|prefer|display):\S+', re.IGNORECASE)
+        display_opts = [m.group(0) for m in display_re.finditer(query)]
+        core = display_re.sub("", query).strip()
+        query = " ".join([f"({core}) usd<={max_price:g}"] + display_opts)
     encoded = quote(query)
     url = f"{API_BASE}/cards/search?q={encoded}"
     while url:
         data = fetch(url)
         if data.get("object") == "error":
-            return [{"error": data.get("details", "Search failed")}]
+            details = data.get("details", "Search failed")
+            # "No cards found" is a legitimate empty result; anything else is a
+            # broken query and must be loud, not mistaken for zero results.
+            if data.get("code") != "not_found":
+                sys.stderr.write(f"SEARCH ERROR: {details}\nQuery was: {query}\n")
+            return [{"error": details}]
         for card in data.get("data", []):
             entry = extract_card(card)
             if max_price is not None and known_price(card.get("prices")) is None:
