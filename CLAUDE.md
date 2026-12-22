@@ -26,7 +26,28 @@ The **Deck Construction Framework** below is the single source of truth for what
 
 ## Deck Construction Framework
 
-A deck is a **plan**, not a pile of good cards. Build it in this order and never skip step 1.
+A deck is a **plan**, not a pile of good cards. Build it in this order and never skip steps 0 and 1.
+
+### 0. Baseline: the EDHRec average deck for the theme
+
+EDHRec's per-card **synergy** score only measures how *specific* a card is to this commander, not whether it makes the deck play well. A list built from the top of the synergy rankings turns into a pile of narrow payoffs, win-more cards and nonbos. The **average deck** is a better guide. It aggregates hundreds of real lists for the same commander and theme, so it shows how many of each card type, how much synergy and how much infrastructure players actually settle on.
+
+- **Fetch it**: `python3 .claude/scripts/edhrec_lookup.py average "Commander" [theme] --oracle`.
+  - **User gave a theme**: map it to the closest EDHRec theme slug (`themes "Commander"` lists them; e.g. "superfriends" → `planeswalkers`, "rat tribal" → `rats`). If no slug is close (e.g. "pump spells"), use the theme that best contains it, or `--overall`, and say which in the Game Plan. User-named pillars still get their §1 counts regardless.
+  - **No theme given**: the script defaults to the commander's **most popular theme**. That theme becomes the deck's theme, and the Game Plan says so.
+  - **Budget ≤ $150**: also fetch with `--budget`. The budget average deck shows which expensive staples players replace and with what, and it usually runs more basics.
+  - **Small sample** (`sample_decks` < 50) or no data (new commander): treat the baseline as weak evidence and lean on the framework alone; say so.
+- **The baseline sets proportions, never the plan.** Board profile, win routes, engine and pillars come from the commander's oracle text and the user's theme (§1). An average deck blends many lists, so its shape may not be the user's. When the user's theme describes a different shape than the baseline (e.g., one pumped threat vs the baseline's go-wide tokens), follow the user. Treat the baseline's numbers for the affected buckets (protection type, refill, wipes, payoff mix) as reference only, and say so in the Game Plan.
+- **What the baseline sets** (record it in the Game Plan's `## Baseline` section):
+  1. **Card-type mix**: build within ±3 of the baseline's creature / instant / sorcery / artifact / enchantment / planeswalker counts and ±1 of its land count. A bigger deviation needs a one-line reason tied to this Game Plan (e.g., "+5 instants: user asked for pump spells").
+  2. **Curve**: avg non-land MV within ±0.3 of the baseline's `avg_mv_nonland`.
+  3. **Synergy density**: the baseline's `synergy_tiers_nonland` (high ≥ 0.25 / medium ≥ 0.10 / staple) is the target mix of theme cards vs infrastructure. Stay within about ±5 of its high+medium count. Far more high-synergy cards means payoffs with no infrastructure to support them. Far fewer means goodstuff.
+  4. **Role mix**: classify the baseline's non-land cards into framework roles (ramp, draw engine / one-shot, removal, wipes, counters, protection, tutors, engine, payoff, enabler, finisher) from their oracle text. The **payoff-to-enabler ratio** and the infrastructure counts are how real lists for this theme are put together. Where they disagree with §2, the framework's floors win (e.g., interaction never below 8); within the allowed ranges, lean toward the baseline.
+  5. **Consensus core**: baseline cards with inclusion ≥ 50% that pass §7 are presumptive includes. Leaving one out needs a reason: budget, a nonbo with this plan, or a strictly better on-plan option.
+  6. **Synergy traps**: `high_synergy_not_in_average` lists high-synergy cards that most players for this theme leave out. Treat them as **presumed win-more, too narrow or nonbo** until shown otherwise. Each one included needs a specific reason it does something in THIS deck beyond being "high synergy" (e.g., the deck enables its condition from an empty board).
+  7. **Win-more test**: a card is win-more if it does nothing unless the deck is already ahead: a payoff whose condition needs an established board, an anthem in a deck with few bodies, an extra-combat card with no wide board yet. Cap win-more cards at the baseline's count of them (usually 2-4). Enablers and engines that make the board come first.
+- **Don't copy it**: an average deck is a blend of many lists and inherits their padding. Expect roughly **40-70% of non-land cards to overlap** with the baseline. Below 30% means the build has drifted from how the theme actually plays, and the Role Breakdown must explain why. Above 80% means the deck adds nothing of its own (user pillars, a backup route, the framework's fixes).
+- **Check a finished list** with `python3 .claude/scripts/edhrec_lookup.py compare "Commander" theme --deck path`. It reports type counts vs baseline, avg MV, synergy tiers, overlap %, consensus-core cards left out, and synergy traps included.
 
 ### 1. Write the Game Plan first
 
@@ -37,7 +58,7 @@ Before selecting any card, write a short Game Plan (stored in the deck file's `t
 - **Win route(s)**: Exactly how the deck wins — the specific board state or card(s) that end the game. Name a primary route and at least one backup route that does not rely on the same permanent type (e.g., combat + drain, or combo + combat). At least one route must survive a board wipe.
 - **Engine**: What the deck does every turn to generate advantage (the commander's ability, a sac loop, an ETB doubler, etc.).
 - **Turn targets**: What the deck wants to be doing on turns 2-3, 4-6, and 7+.
-- **Board profile** — pick one; it drives removal choices (§4):
+- **Board profile** — pick one; it drives removal choices (§4). Pick by **where the win comes from**, not by creature count. A deck that makes many small bodies only to feed one big threat (counters, auras or equipment on a single carrier, a sacrifice-one-big-creature outlet) is `creature-tall`. `creature-go-wide` means the board as a whole is the threat.
   - `creature-go-wide` (tokens, tribal, aristocrats, 25+ creatures)
   - `creature-tall` (voltron, a few big threats, commander damage)
   - `noncreature` (spellslinger, artifacts/enchantments-matter, superfriends, control, stax)
@@ -136,6 +157,8 @@ Count interaction in sub-buckets; totals alone hide problems (e.g., "10 removal"
 ### 8. Required deck self-report
 
 Every built or updated deck file must include a **Role Breakdown** table with counts for: Lands (basics / duals / utility), Ramp (≤2 MV / total), Draw (engines / one-shot), Targeted removal (instant / noncreature-capable / total), Board wipes (one-sided / symmetric — with the reason each symmetric one is OK), Stack interaction, Graveyard hate, Protection, Tutors, Win cons (primary / backup), and average MV. Any count outside the framework's range must have a one-line justification.
+
+It must also include a **Baseline Comparison** table from `edhrec_lookup.py compare` (§0): the EDHRec theme and sample size used, card-type counts vs baseline, avg MV vs baseline, synergy tiers vs baseline, non-land overlap %, consensus-core cards left out (with reasons), and synergy traps included (with reasons). Any line outside the §0 tolerances needs a one-line justification.
 
 ## Mana Base Guidelines
 

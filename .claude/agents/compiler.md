@@ -17,6 +17,10 @@ A brief (2-3 sentence) summary of the commander and deck archetype.
 
 The framework §8 table from CLAUDE.md: counts for lands (basics / duals / utility), ramp (≤2 MV / total), draw (engines / one-shot), targeted removal (instant / noncreature-capable / total), wipes (one-sided / symmetric, with the reason each symmetric one is OK), stack interaction, graveyard hate, protection, tutors, win cons (primary / backup), avg MV. One-line justification for any count outside the framework range.
 
+### 1c. Baseline Comparison
+
+The framework §8 baseline table from `python3 .claude/scripts/edhrec_lookup.py compare "Commander" <theme> --deck <file>`: EDHRec theme and sample size, type counts vs baseline, avg MV vs baseline, synergy tiers vs baseline, non-land overlap %, consensus-core cards left out (with reasons), synergy traps included (with reasons). Re-run it on the final list.
+
 ### 2. Swap Table
 
 | Cut | Add | Reason |

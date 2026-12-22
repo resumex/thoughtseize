@@ -27,12 +27,12 @@ Then inside Claude Code:
 
 ## How It Works
 
-Both pipelines apply the **Deck Construction Framework** in `CLAUDE.md`: a written Game Plan (win routes, engine, board profile, commander dependence), a per-deck slot budget, ramp/draw calibrated to the curve and plan, interaction counted by sub-bucket with a board-wipe symmetry rule, protection scaled to commander dependence, and coherence rules against "good stuff" padding.
+Both pipelines apply the **Deck Construction Framework** in `CLAUDE.md`: an EDHRec average-deck baseline for the theme (the user's theme, or the commander's most popular one) that sets the card-type mix, curve, synergy density and consensus core and flags high-synergy "traps" most players skip, a written Game Plan (win routes, engine, board profile, commander dependence), a per-deck slot budget, ramp/draw calibrated to the curve and plan, interaction counted by sub-bucket with a board-wipe symmetry rule, protection scaled to commander dependence, and coherence rules against "good stuff" padding.
 
 `/build-deck` phases:
 
 0. **Validate** — confirms the commander is legal via Scryfall
-0.5. **Game Plan** — a strategist writes the plan, slot budget, interaction profile, engine requirements, and targeted search briefs
+0.5. **Game Plan** — a strategist pulls the EDHRec average deck for the theme, then writes the baseline targets, plan, slot budget, interaction profile, engine requirements, and targeted search briefs
 1. **Research** — 4 agents in parallel: EDHRec + synergy, mechanic payoffs + win cons, ramp + card advantage, interaction + protection + mana base
 2. **Build** — assembles the 100 in plan order (engine → ramp → draw → interaction → protection → lands → more plan), validating every card against Scryfall
 2.5. **Coherence critic** — a fresh-eyes read with no research context flags off-plan cards; up to 2 revision passes
@@ -46,6 +46,7 @@ Both pipelines apply the **Deck Construction Framework** in `CLAUDE.md`: a writt
 
 Each deck produces a markdown file in `decks/` containing:
 - **Role Breakdown** — counts per role bucket vs the deck's targets
+- **Baseline Comparison** — type mix, curve, synergy density and overlap vs the EDHRec average deck
 - **Moxfield Import** — 100-card list with `#Tag` categories, copy-paste ready
 - **TCGPlayer Shopping List** — cards with set codes and collector numbers
 - **Theme metadata** — machine-readable block so `/update-deck` knows which cards are theme-critical

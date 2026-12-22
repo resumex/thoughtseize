@@ -18,10 +18,10 @@ Examples:
 
 Parse the following from `$ARGUMENTS`:
 - **Commander** (required): The commander card name. Everything before `theme:` or `budget:` keywords.
-- **Theme** (optional): Deck archetype/theme (e.g., tribal, aristocrats, voltron, combo, control, tokens, superfriends, reanimator). Keyword: `theme:<value>`
+- **Theme** (optional): Deck archetype/theme (e.g., tribal, aristocrats, voltron, combo, control, tokens, superfriends, reanimator). Keyword: `theme:<value>`. If omitted, the deck uses the commander's most popular EDHRec theme (framework §0).
 - **Budget** (optional but ask if missing): Total deck budget in USD excluding the commander. Keyword: `budget:<value>`
 - **Bling** (optional, default: no): Whether to look up premium printings. Keyword: `bling:yes`
-- **Owned** (optional): Cards the user already owns, separated by `;`. Keyword: `owned:"Cyclonic Rift;Smothering Tithe"`. Owned cards cost $0 against the budget, appear in the decklist but not the shopping list, and are listed as "already owned". If the user mentions owning a card mid-run, add it to this list.
+- **Owned** (optional): Cards the user already owns, separated by `;`. Keyword: `owned:"Cyclonic Rift;Smothering Tithe"`. Owned cards cost 0 USD against the budget, appear in the decklist but not the shopping list, and are listed as "already owned". If the user mentions owning a card mid-run, add it to this list.
 
 ## Missing Information Protocol
 
@@ -30,15 +30,17 @@ All prompting MUST happen BEFORE the pipeline starts. Once Phase 0 begins, the p
 If the commander is not provided or `$ARGUMENTS` is empty, use AskUserQuestion to gather:
 1. Commander name (required)
 2. Theme/archetype (optional, offer common ones based on the commander's colors/abilities)
-3. Budget in USD (required — offer tiers: $50, $100, $150, $250, $500, no limit)
+3. Budget in USD (required — offer tiers: 50 USD, 100 USD, 150 USD, 250 USD, 500 USD, no limit)
 
-If only the budget is missing, ask for it before starting the pipeline. If theme is missing, do NOT ask — infer it from the commander's abilities in Phase 0.5.
+If only the budget is missing, ask for it before starting the pipeline. If theme is missing, do NOT ask. Phase 0.5 uses the commander's most popular EDHRec theme.
 
 ## The Framework
 
-Every phase applies the **Deck Construction Framework** in `CLAUDE.md` (Game Plan → slot budget → ramp/draw calibration → interaction package with board-wipe symmetry rule → protection → coherence rules → Role Breakdown). Agents MUST read `CLAUDE.md` with the Read tool before doing anything else. Do not restate its numbers in prompts — point agents at it so there is one source of truth.
+Every phase applies the **Deck Construction Framework** in `CLAUDE.md` (EDHRec average-deck baseline → Game Plan → slot budget → ramp/draw calibration → interaction package with board-wipe symmetry rule → protection → coherence rules → Role Breakdown). Agents MUST read `CLAUDE.md` with the Read tool before doing anything else. Do not restate its numbers in prompts — point agents at it so there is one source of truth.
 
 The Game Plan written in Phase 0.5 is the spine of the build. Every later phase reads `tmp/game_plan.md` and judges cards against it, not against "is this a good card".
+
+The **EDHRec average deck** for the theme (framework §0) is the reference for proportions. It sets the card-type mix, curve, synergy density, role mix and consensus core. Raw EDHRec synergy rankings are NOT a reason to include a card: a high-synergy card that most players for the theme leave out is presumed win-more, too narrow or a nonbo until shown otherwise.
 
 ## Orchestration Pipeline
 
@@ -64,6 +66,8 @@ python3 .claude/scripts/scryfall_lookup.py named "Sol Ring"
 echo "id<=ub o:draw f:commander" | python3 .claude/scripts/scryfall_lookup.py search --limit 15 --max-price 10
 echo "id<=wg otag:sweeper-one-sided f:commander order:edhrec" | python3 .claude/scripts/scryfall_lookup.py search --limit 20 --max-price 10
 echo "Karumonix, the Rat King" | python3 .claude/scripts/edhrec_lookup.py commander
+python3 .claude/scripts/edhrec_lookup.py average "Karumonix, the Rat King" rats --oracle
+python3 .claude/scripts/edhrec_lookup.py compare "Karumonix, the Rat King" rats --deck tmp/decklist.txt
 python3 .claude/scripts/scryfall_lookup.py cheapest "Sol Ring" "Arcane Signet"
 ```
 
@@ -87,18 +91,24 @@ Spawn ONE agent (model: "opus"):
 
 **Agent — Strategist**:
 - Prompt: commander name, oracle text, color identity, mana cost, theme (if given), budget, BASH COMMAND RULES
-- Read `CLAUDE.md` (Deck Construction Framework §1-§7)
-- Query EDHRec for themes and average deck stats: `python3 .claude/scripts/edhrec_lookup.py commander "Commander Name"` (and with the theme if one was given)
-- If no theme was given, pick the strongest archetype that uses the commander's actual ability (not merely its colors)
+- Read `CLAUDE.md` (Deck Construction Framework §0-§7)
+- **Baseline first (framework §0)**:
+  - Theme given: run `python3 .claude/scripts/edhrec_lookup.py themes "Commander Name"` and map the user's theme to the closest slug, then `python3 .claude/scripts/edhrec_lookup.py average "Commander Name" <slug> --oracle`. If no slug fits, use the closest containing theme or `--overall` and record the choice.
+  - No theme: `python3 .claude/scripts/edhrec_lookup.py average "Commander Name" --oracle`. This uses the most popular theme, which becomes the deck's theme.
+  - Budget ≤ 150 USD: also run it with `--budget` and note which consensus cards the budget lists swap out, and for what.
+  - Classify every non-land baseline card into a framework role from its oracle text. Identify the baseline's win-more cards and nonbos (with this commander or with each other).
+- Also query `python3 .claude/scripts/edhrec_lookup.py commander "Commander Name" <slug>` for the wider card pool. Synergy scores show how specific a card is to this commander, not whether it belongs in the deck.
 - Write `tmp/game_plan.md` with these sections, filled in concretely for THIS commander:
+  - `## Baseline` — EDHRec theme slug used (and whether it came from the user or was the most popular), sample size, the baseline's type counts, land/basic count, avg MV, synergy tiers, and its role counts per framework bucket (ramp / draw engines / one-shot draw / targeted removal / wipes / counters / protection / tutors / engine / payoff / enabler / finisher). Then: **Targets** (this deck's type mix, avg MV and synergy-density targets within the §0 tolerances, with a reason for any planned deviation), **Consensus core** (baseline cards with inclusion ≥ 50% that pass §7, plus any excluded and why), **Synergy traps** (`high_synergy_not_in_average` cards, each marked "avoid" or "include because…"), and **Win-more / nonbo list** (baseline or popular cards that are win-more or conflict with this plan; win-more cap = the baseline's count)
   - `## Game Plan` — win routes (primary + backup, at least one wipe-resilient), engine, turn targets (T2-3 / T4-6 / T7+), board profile (one of the five in the framework), commander dependence (high/medium/low), vulnerabilities (2-3)
   - `## Slot Budget` — the framework's role table with THIS deck's adjusted targets and a one-line reason for each adjustment (e.g., "Draw 7: commander draws each upkeep", "Ramp 12: plan casts 7-drops")
   - `## Interaction Profile` — target counts per bucket (targeted / wipes / stack / graveyard hate), which wipe types are allowed under the symmetry rule for this board profile, and which theme-aligned interaction to prefer (e.g., "edicts and sac-outlet removal" for aristocrats)
   - `## Engine Requirements` — the 3-6 effect types the deck needs redundancy on (e.g., "sac outlets ×4", "death-trigger drain ×4", "token makers ×10"), with target counts. **Every element the user named in the theme is its own requirement** (framework §1 "User-named theme pillars", normally 5-8 cards), marked `(user pillar)`.
   - `## Search Briefs` — for each research agent (A-D below), 3-6 concrete Scryfall queries (with `id<=XX f:commander`) tailored to this plan. Include themed-infrastructure queries (draw/ramp/removal that also advance the plan).
-  - `## Nonbo Watchlist` — card types/effects that conflict with this plan (e.g., "symmetric creature wipes", "graveyard exile", "artifact wipes")
-  - `## Budget Plan` — dollar allocation per category from the Budget Allocation Guide below (e.g., "lands $120, ramp $25, plan $140, interaction $50, draw $40"), a default per-card `--max-price` for research searches (roughly budget ÷ 20, min $5), and a **Premium list**: 0-5 named cards that exceed the per-card cap but are worth paying for because they directly serve the engine or cover a listed vulnerability (with price via `cheapest`). Premium cards are exempt from the per-card cap in research and building.
-- Keep it under ~130 lines.
+  - `## Nonbo Watchlist` — card types/effects that conflict with this plan (e.g., "symmetric creature wipes", "graveyard exile", "artifact wipes"), plus the specific cards from the Baseline's win-more / nonbo list
+  - `## Budget Plan` — dollar allocation per category from the Budget Allocation Guide below (e.g., "lands 120 USD, ramp 25 USD, plan 140 USD, interaction 50 USD, draw 40 USD"), a default per-card `--max-price` for research searches (roughly budget ÷ 20, min 5 USD), and a **Premium list**: 0-5 named cards that exceed the per-card cap but are worth paying for because they directly serve the engine or cover a listed vulnerability (with price via `cheapest`). Premium cards are exempt from the per-card cap in research and building.
+- The Slot Budget starts from the baseline's role counts and is then clamped to the framework ranges. Each line says where it sits relative to the baseline (e.g., "Interaction 10 — baseline 7, raised to framework floor 8 + 2 for vulnerabilities").
+- Keep it under ~170 lines.
 
 ### Phase 1: Research (4 agents, parallel)
 
@@ -110,10 +120,13 @@ Spawn ALL FOUR agents in a SINGLE message. Every agent reads `CLAUDE.md` and `tm
 
 **Price cap**: Use the per-card `--max-price` from the game plan's `## Budget Plan`, not a guess. Premium-list cards are exempt. Pass the user's owned-card list to every agent; owned cards are always eligible regardless of price.
 
-**Agent A — EDHRec + Core Synergy** (model: "haiku"):
-- Query EDHRec: `python3 .claude/scripts/edhrec_lookup.py commander "Commander Name"` (and with theme if given)
+**Agent A — EDHRec Baseline + Core Synergy** (model: "haiku"):
+- Start from the `## Baseline` in the game plan, not raw synergy rankings. Query `python3 .claude/scripts/edhrec_lookup.py commander "Commander Name" <baseline slug>` for the wider pool.
 - Run Search Brief A and 2-3 more synergy searches with `--limit 20 --max-price N`
-- Write `tmp/research_synergy.md`: EDHRec top synergy cards (name + synergy score, mark which Engine Requirement each fills), then Scryfall hits grouped by Engine Requirement
+- Write `tmp/research_synergy.md`:
+  - `## Consensus core` — the baseline's non-land cards with inclusion %, synergy and the Engine Requirement / role each fills
+  - `## Alternatives` — EDHRec and Scryfall cards outside the baseline that fill an Engine Requirement, each with inclusion % and synergy and a note on why it beats the baseline card it would replace
+  - `## Synergy traps` — high-synergy cards the baseline leaves out, each with a one-line guess at why (win-more, too narrow, nonbo with X, too slow). Don't recommend them.
 
 **Agent B — Commander Mechanic Payoffs + Win Conditions** (model: "haiku"):
 - Focus on cards whose value MULTIPLIES because of what the commander does — not generic good cards
@@ -139,8 +152,9 @@ Spawn ONE agent (model: "sonnet"):
 **Agent — Deck Builder**:
 - Prompt: commander name, oracle text, color identity, theme, budget, BASH COMMAND RULES
 - Read `CLAUDE.md`, `tmp/game_plan.md`, and ALL FOUR research files (`tmp/research_synergy.md`, `tmp/research_payoffs.md`, `tmp/research_ramp_draw.md`, `tmp/research_interaction.md`)
-- **Build in this order** (framework §2-§7) — do not start with "best cards":
-  1. **Engine + win routes**: Fill each Engine Requirement to its target count and both win routes. These are the Plan cards.
+- **Build in this order** (framework §0, §2-§7) — do not start with "best cards":
+  0. **Consensus core**: Start with the game plan's Consensus core list (cards excluded there stay out). Each one goes into the bucket its oracle text fills.
+  1. **Engine + win routes**: Fill each Engine Requirement to its target count and both win routes. These are the Plan cards. Prefer enablers and engines over payoffs; keep win-more cards at or below the baseline's count. Synergy traps go in only where the game plan says "include because…".
   2. **Ramp** to the Slot Budget count, preferring themed ramp, ≥ 6 at MV ≤ 2.
   3. **Card advantage** to budget, ≥ 4 repeatable engines, preferring themed draw.
   4. **Interaction** by bucket per the Interaction Profile. Every wipe must be an allowed type for the board profile.
@@ -150,13 +164,15 @@ Spawn ONE agent (model: "sonnet"):
 - If a bucket is underfilled by research, run additional targeted Scryfall searches rather than including weak or off-plan cards.
 - **Validate EVERY non-land card via Scryfall** after drafting (`named`, batches of 20): read oracle_text, confirm color identity, confirm the card does the role you assigned it.
 - **Ramp quality check**: Max 2 conditional ramp pieces, and only if the deck reliably meets the condition.
-- **Budget tracking — never cut on a guess**: After drafting, price the full non-basic list with `python3 .claude/scripts/scryfall_lookup.py cheapest ...` (batches of 20, sequential; owned cards count $0). Work from the **actual running total** against the budget. Only cut a card "for budget" if the real total exceeds the budget; if a card was left out for cost while there's headroom, put it back. Record every card you wanted but skipped (for cost or slots) under `## Upgrade Candidates` as `cut X → add Y — $price — reason`.
+- **Budget tracking — never cut on a guess**: After drafting, price the full non-basic list with `python3 .claude/scripts/scryfall_lookup.py cheapest ...` (batches of 20, sequential; owned cards count 0 USD). Work from the **actual running total** against the budget. Only cut a card "for budget" if the real total exceeds the budget; if a card was left out for cost while there's headroom, put it back. Record every card you wanted but skipped (for cost or slots) under `## Upgrade Candidates` as `cut X → add Y — $price — reason`.
 - **Tagging**: Tag each card by its ACTUAL function from oracle text, using this vocabulary: `#Commander #Ramp #Draw #Removal #Wipe #Counter #Protection #Tutor #Recursion #Engine #Payoff #Enabler #Finisher #Combo #Stax #GraveHate #Lands` (CLAUDE.md tagging rules apply). Primary tag first; a second tag is allowed for dual-role cards (e.g., `1 Skullclamp #Draw #Engine`).
 - **Self-validate before writing**: exactly 100 cards, no duplicates, color identity confirmed, every Slot Budget line met (or justified), avg MV in the framework range, no card from the Nonbo Watchlist.
+- **Baseline check**: after writing the draft, run `python3 .claude/scripts/edhrec_lookup.py compare "Commander Name" <baseline slug> --deck tmp/decklist.txt`. Fix or justify every line outside the §0 tolerances (type mix ±3, lands ±1, avg MV ±0.3, high+medium synergy ±5, overlap 40-70%), then re-run it.
 - Write `tmp/decklist.txt`:
   - `## Commander` at top, then one card per line grouped under functional `## Category` headers, each line `1 Card Name #Tag [#Tag2]`
   - `## Role Breakdown` — the framework §8 table with actual counts vs Slot Budget targets
-  - `## Budget` — running total (owned cards at $0), budget, and headroom
+  - `## Baseline Comparison` — the §8 baseline table from `compare`, with reasons for deviations
+  - `## Budget` — running total (owned cards at 0 USD), budget, and headroom
   - `## Upgrade Candidates` — ranked `cut X → add Y — $price — reason` pairs (same role), best first
 
 ### Phase 2.5: Theme Coherence Critic (loop, up to 2 revision passes)
@@ -177,6 +193,7 @@ After Phase 2 (and after each Phase 2R revision), spawn ONE critic agent (model:
   3. **Infrastructure test**: Is it ramp / draw / interaction / protection? If yes → KEEP, but if an on-plan alternative clearly exists (framework §7), suggest it as an upgrade, not a flag.
   4. **Generic goodstuff test**: Would this card slot into any deck of these colors regardless of commander, AND it failed tests 1-3? → FLAG.
 - **Theme pillar check**: For each element of the user's stated theme intent (e.g., "pump spells", "counters", "infect"), count the cards that actually deliver it, from oracle text. Fewer than 4 for any named pillar is a Coherence Gap by itself — name the pillar, the count, and 3+ specific cards to add.
+- **Win-more / playstyle check**: Imagine the deck's first 6 turns. Flag payoffs that do nothing unless the deck is already ahead, and count payoffs vs the enablers that turn them on. More than ~1 payoff per 2 enablers/engines, or more than 4 win-more cards, is a Coherence Gap.
 - **Symmetry check**: Flag any symmetric creature wipe in a deck whose perceived strategy is creature-based, and any artifact/enchantment wipe in a deck built on those permanents.
 - **Produce a specific cut list**: For each flagged card, name it and explain in one sentence why it fails. Suggest a more on-theme replacement in the SAME structural role — a specific card name or a Scryfall query.
 - **Do NOT flag**: Lands, efficient format-staple ramp (Sol Ring, Arcane Signet, signets/talismans), and cards that are the deck's only answer of their kind (the only counterspell, the only artifact removal).
@@ -209,7 +226,7 @@ Spawn ONE agent (model: "sonnet"):
   - Do NOT remove a card without replacing it with something in the same structural role (ramp for ramp, draw for draw, removal for removal — just more on-theme). The Role Breakdown counts must not drop below the Slot Budget.
 - Apply Infrastructure Upgrades when they don't cost more than ~1 MV extra
 - **Preserve all cards the critic did NOT flag** — this is a targeted revision, not a rebuild
-- Re-validate the changed cards via Scryfall, recompute the `## Role Breakdown`
+- Re-validate the changed cards via Scryfall, recompute the `## Role Breakdown`, and re-run `compare` to refresh `## Baseline Comparison`. Prefer replacements from the game plan's Consensus core or the research `## Alternatives`, and never add a card listed as a synergy trap or win-more unless the game plan says "include because…".
 - Self-validate: exactly 100 cards, no duplicates, all cards within commander's color identity
 - Write revised list back to `tmp/decklist.txt` (overwrite)
 
@@ -230,11 +247,12 @@ Spawn ONE agent (model: "opus"):
   - Win routes: primary + backup exist, at least one survives a wipe
   - Engine Requirements: each at its redundancy target
 - **Coherence**: count pure color-staples with no link to the plan (cap ~12); flag cards that fail framework §7
+- **Baseline audit (framework §0)**: run `python3 .claude/scripts/edhrec_lookup.py compare "Commander Name" <baseline slug> --deck tmp/decklist.txt` yourself. Enforce the tolerances. For each consensus-core card left out, check the reason holds. For each synergy trap or win-more card included, check its "include because…" actually works from this deck's typical board. Cut the ones that don't, replacing them with same-role baseline cards.
 - **Mana base audit**: land count vs Slot Budget; color sources vs pip requirements (count pips per color); dual tiers used vs available in budget (flag a missing shock/pain/check/fast/etc. cycle member the budget can afford); tapland count; colorless land count; basic count vs basic-search ramp
 - **Curve**: avg MV, count at MV 6+
 - **Nonbo check** against the Nonbo Watchlist (verify a suspected nonbo isn't actually a combo enabler before cutting)
 - **Upgrade Candidates**: Review and re-rank the builder's `## Upgrade Candidates`, and add your own. Rank by: (1) covers a Game Plan vulnerability, (2) strengthens the engine or win routes, (3) land tier upgrades, (4) raw power. Each pair is same-role, validated via Scryfall, priced via `cheapest`.
-- Write `tmp/deck_review.md`: problems (card + issue), fixes (specific swaps), corrected Role Breakdown, mana base grade, an overall verdict on whether the deck executes the Game Plan, and `## Upgrade Candidates` (ranked `cut X → add Y — $price — reason`)
+- Write `tmp/deck_review.md`: problems (card + issue), fixes (specific swaps), corrected Role Breakdown, corrected Baseline Comparison, mana base grade, an overall verdict on whether the deck executes the Game Plan, and `## Upgrade Candidates` (ranked `cut X → add Y — $price — reason`)
 - Apply the fixes to `tmp/decklist.txt` (read, swap, rewrite the `## Role Breakdown`, write back). Every fix keeps the deck at 100 and keeps all buckets at or above target.
 
 ### Phase 4: Price + Compile (1 agent)
@@ -249,10 +267,10 @@ Spawn ONE agent (model: "haiku"):
   - Bling: `python3 .claude/scripts/best_printing.py "Card1" "Card2" ...`
 - If total exceeds budget:
   - Cut cost from generic staples and the most expensive lands first (drop a land tier before cutting Plan cards); never cut Engine/Payoff/Finisher cards for budget
-  - Replacements must keep the same role tag so the Role Breakdown doesn't change. Search with `--limit 5 --max-price N`
+  - Replacements must keep the same role tag so the Role Breakdown doesn't change. First choice: the card the budget baseline (game plan `## Baseline`) uses in that role. Otherwise search with `--limit 5 --max-price N`
   - Re-price only the changed cards
 - **If total is under 85% of budget — spend the headroom**: Read `## Upgrade Candidates` in `tmp/deck_review.md`. Apply pairs in ranked order while each one keeps the total ≤ budget (skip a pair that would exceed it and try the next). Verify each added card with `named` before applying. Do not invent upgrades beyond that list. List applied pairs in a `## Budget Upgrades` section of the output; list skipped ones under "Further upgrades" with their prices.
-- Owned cards (from the `owned:` list) are priced at $0, excluded from the shopping list, and noted as "already owned".
+- Owned cards (from the `owned:` list) are priced at 0 USD, excluded from the shopping list, and noted as "already owned".
 - **Compile the final markdown file** to `decks/` (`mkdir -p decks` first):
   1. **Commander & Strategy**: 2-3 sentence summary
   2. **Theme** section (YAML-style metadata in a code block tagged `theme`). Machine-readable by `/update-deck`. Format:
@@ -260,6 +278,7 @@ Spawn ONE agent (model: "haiku"):
      ```theme
      commander: Full Commander Name
      archetype: one-word archetype (e.g., flicker, lock, tribal, aristocrats, voltron)
+     edhrec_theme: EDHRec theme slug the baseline used (e.g., rats, planeswalkers), or overall
      strategy: 1-2 sentence description of the core game plan
      board_profile: creature-go-wide | creature-tall | noncreature | graveyard | group-hug/politics
      commander_dependence: high | medium | low
@@ -278,10 +297,11 @@ Spawn ONE agent (model: "haiku"):
      ````
      `protected_cards` = 10-15 cards chosen specifically for this deck's theme — not generic staples, but cards that would look off-theme to a pipeline that doesn't understand the strategy. They should NOT be cut during updates unless the user changes the theme.
   3. **Role Breakdown**: the final framework §8 table (counts vs targets, justification for any out-of-range line)
-  4. **Moxfield Import**: complete 100-card decklist in a code block
+  4. **Baseline Comparison**: the framework §8 baseline table. After any budget swap, re-run `compare` on the final list.
+  5. **Moxfield Import**: complete 100-card decklist in a code block
      - Format: `1 Card Name #Tag [#Tag2]` (no set codes unless bling)
      - If bling: `1 Card Name (SET) collector_number #Tag`
-  5. **TCGPlayer Shopping List**: all non-basic cards
+  6. **TCGPlayer Shopping List**: all non-basic cards
      - Format: `1 Card Name [SET] collector_number`
      - If set code unlikely to resolve on TCGPlayer, omit it and add to a Printing guide table below
 - **Verify total = exactly 100 cards** before writing the file
@@ -295,6 +315,7 @@ Read the output file. Present to the user:
 - Total deck cost vs budget (owned cards noted), budget upgrades applied, and remaining headroom with the next-best "further upgrades"
 - Card count verification (must be 100)
 - Role Breakdown highlights (ramp / draw engines / interaction by bucket / protection) and any justified out-of-range counts
+- Baseline: which EDHRec theme and sample size, overlap %, and the main deliberate deviations from it
 - Notable includes and synergies
 - Path to the output file
 
@@ -311,6 +332,7 @@ If total exceeds budget, replace the most expensive non-essential cards with bud
 ## Error Recovery
 
 - If a card fails validation, find a replacement via Scryfall search with similar criteria and the same role
-- If EDHRec returns no data (new commander), the Strategist relies on the oracle text and Scryfall searches by color/type/keyword
+- If EDHRec returns no data (new commander), the Strategist relies on the oracle text and Scryfall searches by color/type/keyword. With no baseline, write "none" in `## Baseline`, pick the theme from the commander's actual ability (not merely its colors), and skip the `compare` steps.
+- If `average` returns "Theme not found", pick the closest slug from `available_themes` and retry. Never invent a slug.
 - If budget is impossible (commander requires expensive pieces), warn the user and suggest a realistic minimum
 - If rate-limited by Scryfall, wait and retry — do not skip validation

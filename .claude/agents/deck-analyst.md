@@ -27,6 +27,12 @@ Count and evaluate each category:
 - **Win conditions**: Primary and wipe-resilient backup routes; every combo piece present
 - **Plan cards**: Engine Requirements met with redundancy
 
+### Baseline Comparison (framework §0)
+- Run `python3 .claude/scripts/edhrec_lookup.py compare "Commander" <theme slug> --deck <decklist path>` (use the deck's `edhrec_theme`, or map its archetype with `themes`)
+- Check type mix, avg MV, synergy density and overlap % against the §0 tolerances; flag unexplained deviations
+- Missing consensus-core cards: is each omission deliberate and sound?
+- Synergy traps and win-more cards in the deck: does each one actually do something from this deck's typical board, or does it only pay off once the deck is already winning?
+
 ### Synergy Assessment
 - How well does each card work with the commander?
 - Are there cards that are generically good but don't advance THIS deck's plan?
@@ -49,7 +55,7 @@ Return your analysis as:
 1. **Commander & Strategy**: What the deck is trying to do
 2. **Strengths**: What the deck does well (2-4 points)
 3. **Weaknesses**: What the deck struggles with (2-4 points)
-4. **Category Breakdown**: Counts for each category with assessment
+4. **Category Breakdown**: Counts for each category with assessment, plus the Baseline Comparison table
 5. **Suggested Cuts**: Cards to remove, ranked by priority, with reasoning
 6. **Suggested Additions**: Cards to add (general descriptions/criteria — the Scryfall agent will find specifics)
 7. **Mana Curve Chart**: ASCII histogram of mana values
