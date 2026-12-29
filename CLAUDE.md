@@ -160,6 +160,46 @@ Every built or updated deck file must include a **Role Breakdown** table with co
 
 It must also include a **Baseline Comparison** table from `edhrec_lookup.py compare` (§0): the EDHRec theme and sample size used, card-type counts vs baseline, avg MV vs baseline, synergy tiers vs baseline, non-land overlap %, consensus-core cards left out (with reasons), and synergy traps included (with reasons). Any line outside the §0 tolerances needs a one-line justification.
 
+It must also include a **Bracket** section (§9): target bracket (or "none given") and estimated bracket, Game Changers by name with the count vs the limit, permanent fast mana count, extra-turn cards, mass land denial, two-card combos found, and expected setup turns. Any mismatch with the target must be stated plainly.
+
+### 9. Commander Brackets
+
+Source: [Wizards' Commander page](https://magic.wizards.com/en/formats/commander) and the [December 14, 2026 update](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-december-14-2026). These replaced the older bracket names and limits (Core / Upgraded / Optimized / cEDH, late-game two-card combos in Bracket 3), so don't apply those from memory. Wizards revises brackets several times a year.
+
+The user picks a target with `bracket:<1-5>` (number or name).
+
+| Bracket | Experience | Setup before a player loses | Game Changers | Permanent Fast Mana | Two-card combos | Extra turns | Mass land denial |
+|---|---|---|---|---|---|---|---|
+| 1 Exhibition | Theme, flavor and novelty over power | ~9 turns | 0 | 0 | No | No intent to take multiple | No |
+| 2 Battlecruiser | Low early pressure, incremental wins | ~8 turns | 0 | 0 | No | No intent to take multiple | No |
+| 3 Clash | More disruption, consistency and power | ~7 turns | 0-3 | 0 | No | No intent to take multiple | No |
+| 4 High-Power | Explosive, well tuned | ~5 turns | 0-6 | 0-3 (within the 6) | Yes | Yes | No |
+| 5 Unlimited | Strongest possible deck; includes cEDH but isn't only cEDH | Not stated | No limit | No limit | Yes | Yes | Yes |
+
+**Reading the limits**
+- **Game Changers** are maximums, not quotas. Scryfall has the live list: `is:game-changer` (exclude with `-is:game-changer`). Sol Ring is not a Game Changer or Permanent Fast Mana. Wizards doesn't say how a Game Changer commander counts; count it toward the limit and tell the user.
+- **Two-card combos**: two cards (the commander can be one) that together win, go infinite or lock the table. Barred in 1-3 at any stage of the game. The rule covers what the deck is built to do, so combos with an opponent's cards don't count. Check every pair that shares an untap, copy, blink, recursion or "whenever" loop, including pairs that got in by accident, and cut one half.
+- **Extra turns** (1-3): at most one extra-turn card, and no way to loop or reuse it.
+- **Mass land denial**: Wizards' update doesn't define it. Treat it as effects that destroy, exile, bounce, keep tapped, or shut off the mana of many lands (Armageddon, Winter Orb, Blood Moon). Single-target land removal is fine.
+- **Tutors**: no separate rule. The strongest are Game Changers and count there.
+
+**Game Changers** (59, as of 2026-12-14; Scryfall wins if they differ. When the list changes, update this and `CATEGORIES` in `bracket_check.py`):
+- *Permanent Fast Mana*: Ancient Tomb, Chrome Mox, Gaea's Cradle, Gemstone Caverns, Grim Monolith, Lion's Eye Diamond, Mana Vault, Mishra's Workshop, Mox Amber, Mox Diamond, Mox Opal, Serra's Sanctum
+- *Tutors*: Crop Rotation, Demonic Consultation, Demonic Tutor, Enlightened Tutor, Entomb, Gamble, Gifts Ungiven, Imperial Seal, Intuition, Mystical Tutor, Natural Order, Survival of the Fittest, Tainted Pact, Vampiric Tutor, Worldly Tutor
+- *Disruption*: Aura Shards, Braids Cabal Minion, Cyclonic Rift, Drannith Magistrate, Farewell, Fierce Guardianship, Force of Will, Glacial Chasm, Grand Arbiter Augustin IV, Humility, Narset Parter of Veils, Notion Thief, Opposition Agent, Orcish Bowmasters, Teferi's Protection, Tergrid God of Fright, The Tabernacle at Pendrell Vale
+- *Resource Advantage*: Bolas's Citadel, Field of the Dead, Griselbrand, Jeska's Will, Mana Drain, Necropotence, Rhystic Study, Seedborn Muse, Smothering Tithe, Sylvan Primordial, The One Ring
+- *Combo Pieces*: Ad Nauseam, Displacer Kitten, Thassa's Oracle, Underworld Breach
+
+**Applying a target bracket**
+- **It outranks the baseline and card suggestions.** Being consensus core, a premium card, an upgrade candidate or an example elsewhere in this file (several are Game Changers) doesn't exempt a card. "Over the bracket limit" is a valid reason to leave out a consensus-core card. If a user pillar conflicts with the bracket (e.g., a two-card combo theme in Bracket 2), keep to the bracket, get as close to the theme as it allows, and tell the user.
+- **Spend limited Game Changer slots on the plan first**: engine and win routes, then listed vulnerabilities, then generic power.
+- **Match the experience, not just the limits.** A deck with 0 Game Changers that wins on turn 5 is not Bracket 2. Compare the Game Plan's turn targets with the setup column.
+- **Project calibration** (ours, not Wizards'; it overrides §2 and §7 where they differ): Brackets 1-3 use the framework as written, and Bracket 1 may trade power for flavor. Bracket 4 may run up to 5 tutors. Bracket 5 has no tutor cap, may run avg MV below 2.6, and may drop to 28 lands with enough cheap ramp. For 4-5, justify deviations from the baseline by the bracket, since average decks blend all power levels.
+- **No target given**: apply no bracket limits, and report the bracket the finished deck lands in.
+- Brackets are a pregame conversation tool, not a guarantee. Report the result as an estimate.
+
+**Check a list** with `python3 .claude/scripts/bracket_check.py check --deck path [--target N]`. It counts Game Changers and fast mana, finds two-card combos, and flags extra-turn and mass-land-denial cards to review by oracle text. `two_card_combos` need no other piece and violate Brackets 1-3. `review_two_cards_plus_piece` also need an unnamed piece, listed under `needs` (e.g., "Persist Creature"): that is really a three-card combo, so it isn't a violation by itself, but report it if the deck has the piece, and treat it as a two-card combo when nearly any card in the deck can be the piece. If `combo_check_incomplete` appears, re-run it. Combo data comes from EDHRec and Commander Spellbook, so still look for combos with new or obscure cards, and judge speed yourself. `bracket_check.py list` prints the live Game Changers by category.
+
 ## Mana Base Guidelines
 
 A well-tuned Commander mana base minimizes basic lands unless the deck is budget-constrained or has a basics-matter theme. Evaluate the mana base separately from the rest of the deck.
@@ -185,6 +225,7 @@ A well-tuned Commander mana base minimizes basic lands unless the deck is budget
 - All 100 cards must be Commander-legal (check format legality via Scryfall)
 - Respect color identity of the commander
 - No banned cards (check the official Commander banlist)
+- If the user gave a target bracket, the deck must meet its limits (framework §9)
 - Only one copy of each card (except basic lands and cards that say "A deck can have any number of cards named…")
 - Validate that recommended cards actually exist and do what you claim (use Scryfall oracle text)
 - **Check for Secret Lair / reskin duplicates**: Cards like "Rodents of Unusual Size" are cosmetic reskins of existing cards (in this case, Pack Rat). Before recommending an addition, verify the card isn't already in the deck under a different name by checking the Scryfall API using the set code and collector number (e.g., `https://api.scryfall.com/cards/{set}/{collector_number}`) for any unfamiliar card names

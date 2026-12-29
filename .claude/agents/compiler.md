@@ -21,6 +21,10 @@ The framework §8 table from CLAUDE.md: counts for lands (basics / duals / utili
 
 The framework §8 baseline table from `python3 .claude/scripts/edhrec_lookup.py compare "Commander" <theme> --deck <file>`: EDHRec theme and sample size, type counts vs baseline, avg MV vs baseline, synergy tiers vs baseline, non-land overlap %, consensus-core cards left out (with reasons), synergy traps included (with reasons). Re-run it on the final list.
 
+### 1d. Bracket
+
+The framework §8 bracket section: target (or "none given") and estimate, Game Changers by name with count vs limit, permanent fast mana, extra turns, mass land denial, two-card combos, expected setup turns. Re-run `python3 .claude/scripts/bracket_check.py check --deck <file> [--target N]` on the final list.
+
 ### 2. Swap Table
 
 | Cut | Add | Reason |
@@ -64,6 +68,7 @@ Before finalizing:
 - [ ] Swap table entries match the actual changes between original and final list
 - [ ] TCGPlayer list only contains NEW additions, and every addition in the swap table is in it
 - [ ] Every section (import, Role Breakdown, shopping list, theme block, strategy text, basic counts, price total) was regenerated from the final list and agrees with it
+- [ ] Bracket section matches the final list, and any mismatch with the target is stated
 - [ ] Every import line has at least one #Tag
 - [ ] No working notes or scratch text left in the file
 

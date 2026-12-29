@@ -33,6 +33,11 @@ Count and evaluate each category:
 - Missing consensus-core cards: is each omission deliberate and sound?
 - Synergy traps and win-more cards in the deck: does each one actually do something from this deck's typical board, or does it only pay off once the deck is already winning?
 
+### Bracket (framework §9)
+- Run `python3 .claude/scripts/bracket_check.py check --deck <decklist path> [--target N]`; confirm its review items from oracle text
+- The script finds known two-card combos; still look for ones with new or obscure cards, commander included
+- Compare the deck's real speed with the bracket's setup turns
+
 ### Synergy Assessment
 - How well does each card work with the commander?
 - Are there cards that are generically good but don't advance THIS deck's plan?
@@ -55,7 +60,7 @@ Return your analysis as:
 1. **Commander & Strategy**: What the deck is trying to do
 2. **Strengths**: What the deck does well (2-4 points)
 3. **Weaknesses**: What the deck struggles with (2-4 points)
-4. **Category Breakdown**: Counts for each category with assessment, plus the Baseline Comparison table
+4. **Category Breakdown**: Counts for each category with assessment, plus the Baseline Comparison table and the Bracket section
 5. **Suggested Cuts**: Cards to remove, ranked by priority, with reasoning
 6. **Suggested Additions**: Cards to add (general descriptions/criteria — the Scryfall agent will find specifics)
 7. **Mana Curve Chart**: ASCII histogram of mana values
@@ -65,4 +70,4 @@ Return your analysis as:
 - Consider the commander's color identity when evaluating options
 - Account for the commander itself providing value (e.g., if commander draws cards, you need fewer draw spells)
 - Consider budget context if provided
-- Respect the deck's intended power level and playgroup context
+- Respect the deck's target bracket (framework §9) and playgroup context; never suggest additions that break its limits

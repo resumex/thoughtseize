@@ -243,14 +243,17 @@ def primary_type(type_line):
     return "other"
 
 
-def parse_decklist(path):
-    """Card names from a decklist file: `1 Card Name #Tag`, `1 Card Name (SET) 123`. Skips #Commander."""
+def parse_decklist(path, include_commander=False):
+    """Card names from a decklist file: `1 Card Name #Tag`, `1 Card Name (SET) 123`.
+
+    Skips the #Commander line unless include_commander is set.
+    """
     cards = {}
     with open(path) as f:
         for line in f:
             line = line.strip()
             m = re.match(r"^(\d+)x?\s+(.+)$", line)
-            if not m or "#Commander" in line:
+            if not m or ("#Commander" in line and not include_commander):
                 continue
             n = re.sub(r"\s+#.*$", "", m.group(2))           # tags
             n = re.sub(r"\s+[\(\[][A-Za-z0-9]+[\)\]].*$", "", n)  # (SET) 123 / [SET] 123
