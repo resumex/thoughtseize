@@ -8,15 +8,21 @@ Cache and lock files: $XDG_CACHE_HOME/mtg-deck-scripts (default ~/.cache/mtg-dec
 Delete that folder to force fresh data.
 """
 
-import fcntl
 import hashlib
 import json
 import os
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "mtg-deck-scripts"
 CACHE_TTL = 24 * 3600
@@ -34,24 +40,45 @@ RATE_LIMIT_WAIT = 60
 ATTEMPTS = 3
 
 
+@contextmanager
+def _locked(path):
+    """Hold an exclusive lock on path, across threads and processes."""
+    with open(path, "a+b") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield  # closing the file releases the lock
+            return
+        while True:
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def _reserve(host, extra=0.0):
     """Claim the site's next free slot and return how long to wait for it.
 
     With extra, push every later request (from any script) back by that many seconds.
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(CACHE_DIR / f"{host}.slot", "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.seek(0)
+    # ":" (a port number) isn't allowed in Windows file names
+    slot_file = CACHE_DIR / f"{host.replace(':', '_')}.slot"
+    with _locked(slot_file.with_suffix(".lock")):
         try:
-            next_free = float(f.read())
-        except ValueError:
+            next_free = float(slot_file.read_text())
+        except (OSError, ValueError):
             next_free = 0.0
         now = time.time()
         slot = max(now, next_free)
-        f.seek(0)
-        f.truncate()
-        f.write(repr(max(next_free, now + extra) if extra else slot + INTERVALS.get(host, DEFAULT_INTERVAL)))
+        slot_file.write_text(repr(
+            max(next_free, now + extra) if extra else slot + INTERVALS.get(host, DEFAULT_INTERVAL)))
     return slot - now
 
 
@@ -78,7 +105,10 @@ def cache_put(key, value):
     fd, tmp = tempfile.mkstemp(dir=path.parent)
     with os.fdopen(fd, "w") as f:
         json.dump(value, f)
-    os.replace(tmp, path)
+    try:
+        os.replace(tmp, path)
+    except PermissionError:  # Windows: another script has the entry open; skip caching it
+        os.unlink(tmp)
 
 
 def get_json(url, body=None):
@@ -102,7 +132,7 @@ def get_json(url, body=None):
     status, data = 0, None
     for attempt in range(ATTEMPTS):
         time.sleep(_reserve(host))
-        r = subprocess.run(cmd + [url], input=payload, capture_output=True, text=True)
+        r = subprocess.run(cmd + [url], input=payload, capture_output=True, encoding="utf-8")
         text, _, code = r.stdout.rpartition("\n")
         status = int(code) if code.isdigit() else 0
         try:

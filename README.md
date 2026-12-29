@@ -6,7 +6,7 @@ A Commander (EDH) deck builder and optimizer for Magic: The Gathering, built on 
 
 ## Quick Start
 
-Requires Claude Code, `python3`, `curl`, and macOS or Linux.
+Requires Claude Code, Python 3.8+ (as `python3`) and `curl`, on Linux, macOS or Windows. The scripts use only the Python standard library, so there is nothing to `pip install`.
 
 ```bash
 git clone https://github.com/resumex/thoughtseize.git

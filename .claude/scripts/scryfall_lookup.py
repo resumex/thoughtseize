@@ -21,12 +21,13 @@ Outputs JSON to stdout. Rate limits and caching: see api_client.py.
 import json
 import re
 import sys
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 from api_client import cache_get, cache_put, get_json
 
 API_BASE = "https://api.scryfall.com"
 COLLECTION_SIZE = 75  # most names Scryfall accepts per /cards/collection request
+PRICE_BATCH = 18  # cards per price search; keeps the query under Scryfall's length limit
 
 
 def fetch(url):
@@ -37,7 +38,7 @@ def fetch(url):
 
 
 def encode_name(name):
-    return name.replace(" ", "+").replace("'", "%27")
+    return quote_plus(name)
 
 
 def extract_card(c):
@@ -69,7 +70,8 @@ def fetch_named(name):
     # /cards/named?exact also matches DFC face names and can prefer the DFC, so
     # use an exact-name search and pick the card whose full name matches.
     clean = name.replace('"', '').strip()
-    sdata = fetch(f"{API_BASE}/cards/search?q={quote('!\"' + clean + '\"')}")
+    query = quote(f'!"{clean}"')
+    sdata = fetch(f"{API_BASE}/cards/search?q={query}")
     candidates = sdata.get("data", []) if sdata.get("object") != "error" else []
     if candidates:
         for c in candidates:
@@ -178,26 +180,43 @@ def set_card(set_code, collector_number):
     return extract_card(data)
 
 
+def cheapest_printings(cards):
+    """{oracle_id: cheapest priced, playable printing} for raw Scryfall cards."""
+    out = {}
+    ids = list(dict.fromkeys(c["oracle_id"] for c in cards if c.get("oracle_id")))
+    # Nonfoil first, then any finish. usd>0 alone also matches foil-only printings.
+    for priced, nonfoil in (("usd>0 is:nonfoil", True), ("usd>0", False)):
+        todo = [i for i in ids if i not in out]
+        for n in range(0, len(todo), PRICE_BATCH):
+            wanted = " or ".join(f"oracleid:{i}" for i in todo[n:n + PRICE_BATCH])
+            # Memorabilia = gold-bordered, oversized and other cards that can't be played
+            query = quote(f"({wanted}) {priced} game:paper -st:memorabilia prefer:usd-low")
+            url = f"{API_BASE}/cards/search?q={query}&unique=cards"
+            while url:
+                data = fetch(url)
+                if data.get("object") == "error":
+                    if data.get("code") != "not_found":
+                        sys.stderr.write(f"PRICE LOOKUP ERROR: {data.get('details')}\n")
+                    break
+                for c in data.get("data", []):
+                    if c["prices"].get("usd") or not nonfoil:
+                        out[c["oracle_id"]] = c
+                url = data.get("next_page") if data.get("has_more") else None
+    return out
+
+
 def cheapest(names):
-    """Price each card's default printing, or its cheapest priced one if that has no price."""
+    """Cheapest printing with a USD price for each card."""
     results = []
-    for i, (name, data) in enumerate(zip(names, lookup_cards(names))):
+    cards = lookup_cards(names)
+    lowest = cheapest_printings(cards)
+    for i, (name, data) in enumerate(zip(names, cards)):
         if data.get("object") == "error":
             results.append({"name": name, "error": data.get("details", "Not found")})
             sys.stderr.write(f"[{i+1}/{len(names)}] {name}: ERROR\n")
             continue
-        card = data
-        price = known_price(data.get("prices"))
-        if price is None:
-            # Default printing is unpriced — find the cheapest printing that has a USD price.
-            # Pin to this card's oracle_id so a name search can't drift to a different card.
-            q = quote(f'oracleid:{data.get("oracle_id", "")} (usd>0 or usdfoil>0)')
-            pdata = fetch(f"{API_BASE}/cards/search?q={q}&unique=prints&order=usd&dir=asc")
-            for p in pdata.get("data", []) if pdata.get("object") != "error" else []:
-                p_price = known_price(p.get("prices"))
-                if p_price is not None:
-                    card, price = p, p_price
-                    break
+        card = lowest.get(data.get("oracle_id"), data)
+        price = known_price(card.get("prices"))
         entry = {
             "name": card.get("name", ""),
             "set": card.get("set", ""),
@@ -256,10 +275,11 @@ def printings(name):
 
 def read_stdin_args():
     """Read arguments from stdin, one per line."""
-    import select
-    if select.select([sys.stdin], [], [], 0.0)[0]:
-        return [line.strip() for line in sys.stdin if line.strip()]
-    return []
+    if sys.stdin.isatty():
+        return []
+    # Decode as UTF-8 everywhere; Windows would otherwise use a legacy code page
+    lines = sys.stdin.buffer.read().decode("utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip()]
 
 
 def parse_flags(args):

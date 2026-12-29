@@ -230,20 +230,23 @@ def parse_decklist(path, include_commander=False):
 
     Skips the #Commander line unless include_commander is set.
     """
-    cards = {}
-    with open(path) as f:
+    cards, commanders = {}, set()
+    with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             m = re.match(r"^(\d+)x?\s+(.+)$", line)
-            if not m or ("#Commander" in line and not include_commander):
+            if not m:
                 continue
             n = re.sub(r"\s+#.*$", "", m.group(2))           # tags
             n = re.sub(r"\s+[\(\[][A-Za-z0-9]+[\)\]].*$", "", n)  # (SET) 123 / [SET] 123
             n = re.sub(r"\s+\*[FE]\*$", "", n).strip()
             n = re.sub(r"\s+/\s+", " // ", n)                 # "A / B" -> "A // B"
+            if "#Commander" in line:
+                commanders.add(n)
             # Same card can appear in several blocks (import + shopping list): count it once
             cards.setdefault(n, int(m.group(1)))
-    return list(cards.items())
+    # Drop the commander from every block: a shopping list repeats it without the tag
+    return [(n, q) for n, q in cards.items() if include_commander or n not in commanders]
 
 
 def compare(name, deck_path, theme=None, overall=False, budget=False):
@@ -332,10 +335,11 @@ def top():
 
 def read_stdin_args():
     """Read arguments from stdin, one per line."""
-    import select
-    if select.select([sys.stdin], [], [], 0.0)[0]:
-        return [line.strip() for line in sys.stdin if line.strip()]
-    return []
+    if sys.stdin.isatty():
+        return []
+    # Decode as UTF-8 everywhere; Windows would otherwise use a legacy code page
+    lines = sys.stdin.buffer.read().decode("utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip()]
 
 
 def main():

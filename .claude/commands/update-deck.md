@@ -199,7 +199,7 @@ Spawn ONE agent (model: "opus"):
 
 ### Phase 6: Price + Compile (1 agent)
 
-Spawn ONE agent (model: "haiku"):
+Spawn ONE agent (model: "sonnet"):
 
 **Agent — Pricer + Compiler**:
 - Prompt: commander name, budget, bracket, bling flag, output filename (same as source file if updating, or slugified commander name), BASH COMMAND RULES

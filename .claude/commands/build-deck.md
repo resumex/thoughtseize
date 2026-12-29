@@ -137,7 +137,7 @@ Spawn ALL FOUR agents in a SINGLE message. Every agent reads `CLAUDE.md` and `tm
   - `## Alternatives` — EDHRec and Scryfall cards outside the baseline that fill an Engine Requirement, each with inclusion % and synergy and a note on why it beats the baseline card it would replace
   - `## Synergy traps` — high-synergy cards the baseline leaves out, each with a one-line guess at why (win-more, too narrow, nonbo with X, too slow). Don't recommend them.
 
-**Agent B — Commander Mechanic Payoffs + Win Conditions** (model: "haiku"):
+**Agent B — Commander Mechanic Payoffs + Win Conditions** (model: "sonnet"):
 - Focus on cards whose value MULTIPLIES because of what the commander does — not generic good cards
 - Run Search Brief B with `--limit 20 --max-price N`, varying terms to avoid alphabetical clustering
 - Find at least 3 cards for the primary win route and 2 for the backup route
@@ -270,7 +270,7 @@ Spawn ONE agent (model: "opus"):
 
 ### Phase 8: Price + Compile (1 agent)
 
-Spawn ONE agent (model: "haiku"):
+Spawn ONE agent (model: "sonnet"):
 
 **Agent — Pricer + Compiler**:
 - Prompt: commander name, theme, budget, bracket, bling flag, owned cards, output filename (slugified commander name + theme; never overwrite an existing deck file for a different build), BASH COMMAND RULES
