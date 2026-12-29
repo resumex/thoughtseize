@@ -23,19 +23,18 @@ Outputs JSON to stdout.
 import argparse
 import json
 import re
-import subprocess
 import sys
-import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
+from api_client import get_json
 from edhrec_lookup import parse_decklist
 from scryfall_lookup import search
 
 EDHREC = "https://json.edhrec.com/pages/combos"
 SPELLBOOK = "https://backend.commanderspellbook.com/variants/"
-WORKERS = 4  # parallel requests; keep low to be polite
+WORKERS = 4  # overlaps slow responses; api_client still spaces out the requests
 
 CATEGORIES_AS_OF = "2026-12-14"
 CATEGORIES = {
@@ -86,26 +85,6 @@ def card_set(query):
         print(json.dumps({"error": f"Scryfall query '{query}' failed: {detail}"}))
         sys.exit(1)
     return {key(c["name"]): c["name"] for c in cards}
-
-
-def get_json(url):
-    """(status, data). Retries once; status 0 means the request or its JSON failed."""
-    status = 0
-    for attempt in range(2):
-        if attempt:
-            time.sleep(3)
-        r = subprocess.run(["curl", "-s", "-m", "30", "-w", "\n%{http_code}", url],
-                           capture_output=True, text=True)
-        body, _, code = r.stdout.rpartition("\n")
-        status = int(code or 0)
-        if status in (403, 404):
-            return status, None
-        if status == 200:
-            try:
-                return status, json.loads(body)
-            except json.JSONDecodeError:
-                status = 0
-    return status, None
 
 
 def combo_slug(name):
@@ -169,12 +148,12 @@ def find_combos(deck):
             elif len(lists) >= 100 or any(cl.get("header", "").endswith(" decks)") for cl in lists):
                 capped.append(k)
         for k, (status, data) in pool.map(later_page, jobs):
-            if status != 200 or "cardlists" not in data:
+            if status != 200 or not data or "cardlists" not in data:
                 failed.append(k)
                 continue
             found.update(edhrec_two_card(data["cardlists"], deck))
         for k, (status, data) in pool.map(spellbook, capped):
-            if status != 200 or "results" not in data or data.get("next"):
+            if status != 200 or not data or "results" not in data or data.get("next"):
                 failed.append(k)
                 continue
             for v in data["results"]:
@@ -188,7 +167,7 @@ def find_combos(deck):
         # EDHRec doesn't say what the unnamed piece is; Commander Spellbook does
         partial = [c for c in found.values() if c["needs_unnamed_piece"]]
         for c, (status, data) in zip(partial, pool.map(lambda c: get_json(f"{SPELLBOOK}{c['id']}/"), partial)):
-            c["needs"] = [r["template"]["name"] for r in data.get("requires", [])] if status == 200 else ["unknown"]
+            c["needs"] = [r["template"]["name"] for r in data.get("requires", [])] if status == 200 and data else ["unknown"]
 
     combos = sorted(found.values(), key=lambda c: -(c["decks"] or 0))
     full = [c for c in combos if not c["needs_unnamed_piece"]]

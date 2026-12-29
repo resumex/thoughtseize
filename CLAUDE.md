@@ -8,17 +8,10 @@ The **Deck Construction Framework** below is the single source of truth for what
 
 ## Scryfall API Usage Guidelines
 
-- **Rate limit**: Scryfall enforces < 10 requests/second. When batch-looking up cards, use `time.sleep(0.15)` between requests minimum. If making many requests (20+), use `time.sleep(0.2)` to stay safe.
-- **Preferred lookup method**: Use `curl` via `subprocess.run()` in Python, not `urllib.request` (which has encoding issues with card names containing apostrophes and special characters). Example:
-  ```python
-  result = subprocess.run(
-      ["curl", "-s", f"https://api.scryfall.com/cards/named?fuzzy={encoded}"],
-      capture_output=True, text=True
-  )
-  c = json.loads(result.stdout)
-  ```
-- **Card name encoding**: Replace spaces with `+`, encode apostrophes as `%27`. Let curl handle the rest.
-- **Batch strategy**: For large lookups (30+ cards), split into batches of ~20 with a 2-second pause between batches to avoid 429 errors. If rate-limited, wait 60 seconds before retrying. **Never run multiple batch lookups in parallel** — this doubles the request rate and triggers rate limiting immediately.
+- **Use the helper scripts** in `.claude/scripts/` for every Scryfall, EDHRec and Commander Spellbook request. They share `api_client.py`, which handles rate limits, caching and the headers Scryfall requires. Don't call these APIs with your own curl loops, which bypass all of that.
+- **Rate limits**: Scryfall allows 2 requests/second for search, named and collection lookups and may ban IPs that keep exceeding it. The scripts stay under that, and use about 5/second for EDHRec and 2/second for Commander Spellbook (neither publishes a number). The limit is shared by all running scripts, so parallel agents are safe but wait for each other.
+- **Cache**: responses are kept for 24 hours in `~/.cache/mtg-deck-scripts`, so repeat lookups cost no request. Delete that folder to force fresh prices or data.
+- **Batch lookups**: pass many names to one `named` or `cheapest` call. The script asks for 75 cards per request, so one call with 60 names is far cheaper than 60 calls.
 - **Search endpoint**: `/cards/search` is better for discovery queries (finding cards by criteria). `/cards/named` is better for validating specific known cards.
 - **Oracle tags for role searches**: Scryfall's `otag:` (oracle tag) filters find cards by *function* across the whole alphabet far better than `o:` text matching. Useful tags: `otag:ramp`, `otag:mana-rock`, `otag:card-advantage`, `otag:draw`, `otag:removal`, `otag:creature-removal`, `otag:artifact-removal`, `otag:enchantment-removal`, `otag:board-wipe`, `otag:sweeper-one-sided`, `otag:counterspell`, `otag:graveyard-hate`, `otag:gives-hexproof`, `otag:gives-indestructible`. Combine with `id<=XY f:commander` and add `order:edhrec` to get the most-played results first instead of alphabetical. **Don't use bare `otag:tutor`** — it's dominated by fetch lands and land-search ramp. Use `otag:tutor -t:land -o:"land card" -o:"basic land"` (catches unrestricted and typed tutors like Mystical Tutor, Fabricate, Spellseeker; still verify each result's oracle text).
 - **Price filtering**: `--max-price N` in the helper script filters server-side with Scryfall's `usd<=N` (a card passes if any printing is ≤ N; cards with no USD price at all are excluded). `cheapest` falls back to the cheapest priced printing and reports `price_unknown` rather than $0 when no printing has a USD price.

@@ -15,37 +15,24 @@ Options:
     --limit N       Max results to return (default: 30 for search)
     --max-price N   Exclude cards with USD price above N
 
-Outputs JSON to stdout. Respects Scryfall rate limits.
+Outputs JSON to stdout. Rate limits and caching: see api_client.py.
 """
 
 import json
 import re
-import subprocess
 import sys
-import time
 from urllib.parse import quote
 
+from api_client import cache_get, cache_put, get_json
+
 API_BASE = "https://api.scryfall.com"
-RATE_LIMIT_DELAY = 0.15
-BATCH_DELAY = 2.0
-BATCH_SIZE = 20
-RATE_LIMIT_WAIT = 60
+COLLECTION_SIZE = 75  # most names Scryfall accepts per /cards/collection request
 
 
 def fetch(url):
-    result = subprocess.run(
-        ["curl", "-s", url],
-        capture_output=True, text=True, timeout=30
-    )
-    if result.returncode != 0:
-        return {"object": "error", "details": f"curl failed: {result.stderr}"}
-    try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return {"object": "error", "details": "Invalid JSON response"}
-    if data.get("status") == 429:
-        time.sleep(RATE_LIMIT_WAIT)
-        return fetch(url)
+    status, data = get_json(url)
+    if data is None:
+        return {"object": "error", "details": f"Request failed (HTTP {status})"}
     return data
 
 
@@ -92,18 +79,45 @@ def fetch_named(name):
             if c.get("name", "").lower().startswith(clean.lower() + " //"):
                 return c
         return candidates[0]
-    time.sleep(RATE_LIMIT_DELAY)
     return fetch(f"{API_BASE}/cards/named?fuzzy={encode_name(name)}")
 
 
+def lookup_cards(names):
+    """Raw Scryfall cards for names, in order; error objects for names not found.
+
+    Uses /cards/collection (75 names per request), then single lookups for the rest.
+    """
+    wanted = {n: n.replace('"', "").strip().lower() for n in names}
+    found = {}
+    for n, k in wanted.items():
+        card = cache_get(f"card:{k}")
+        if card:
+            found[n] = card
+    missing = [n for n in wanted if n not in found]
+    for i in range(0, len(missing), COLLECTION_SIZE):
+        chunk = missing[i:i + COLLECTION_SIZE]
+        # The endpoint matches multi-face cards by front-face name only
+        body = {"identifiers": [{"name": wanted[n].split(" // ")[0]} for n in chunk]}
+        _, data = get_json(f"{API_BASE}/cards/collection", body)
+        by_name, by_front = {}, {}
+        for c in (data or {}).get("data", []):
+            full = c.get("name", "").lower()
+            by_name[full] = c
+            by_front[full.split(" // ")[0]] = c
+        for n in chunk:
+            # Only accept the card asked for, never one that merely shares a back-face name
+            card = by_name.get(wanted[n]) or by_front.get(wanted[n])
+            if card:
+                found[n] = card
+                cache_put(f"card:{wanted[n]}", card)
+    for n in wanted:
+        if n not in found:
+            found[n] = fetch_named(n)
+    return [found[n] for n in names]
+
+
 def lookup_named(names):
-    results = []
-    for i, name in enumerate(names):
-        if i > 0:
-            delay = BATCH_DELAY if i % BATCH_SIZE == 0 else RATE_LIMIT_DELAY
-            time.sleep(delay)
-        results.append(extract_card(fetch_named(name)))
-    return results
+    return [extract_card(c) for c in lookup_cards(names)]
 
 
 def known_price(prices):
@@ -152,7 +166,6 @@ def search(query, limit=30, max_price=None):
             if limit and len(results) >= limit:
                 return results
         if data.get("has_more") and data.get("next_page"):
-            time.sleep(RATE_LIMIT_DELAY)
             url = data["next_page"]
         else:
             url = None
@@ -166,13 +179,9 @@ def set_card(set_code, collector_number):
 
 
 def cheapest(names):
-    """Return cheapest printing info from /cards/named (no printings lookup needed)."""
+    """Price each card's default printing, or its cheapest priced one if that has no price."""
     results = []
-    for i, name in enumerate(names):
-        if i > 0:
-            delay = BATCH_DELAY if i % BATCH_SIZE == 0 else RATE_LIMIT_DELAY
-            time.sleep(delay)
-        data = fetch_named(name)
+    for i, (name, data) in enumerate(zip(names, lookup_cards(names))):
         if data.get("object") == "error":
             results.append({"name": name, "error": data.get("details", "Not found")})
             sys.stderr.write(f"[{i+1}/{len(names)}] {name}: ERROR\n")
@@ -181,7 +190,6 @@ def cheapest(names):
         price = known_price(data.get("prices"))
         if price is None:
             # Default printing is unpriced — find the cheapest printing that has a USD price.
-            time.sleep(RATE_LIMIT_DELAY)
             # Pin to this card's oracle_id so a name search can't drift to a different card.
             q = quote(f'oracleid:{data.get("oracle_id", "")} (usd>0 or usdfoil>0)')
             pdata = fetch(f"{API_BASE}/cards/search?q={q}&unique=prints&order=usd&dir=asc")
@@ -223,7 +231,6 @@ def printings(name):
     if not prints_uri:
         return [extract_card(data)]
     results = []
-    time.sleep(RATE_LIMIT_DELAY)
     while prints_uri:
         pdata = fetch(prints_uri)
         if pdata.get("object") == "error":
@@ -241,7 +248,6 @@ def printings(name):
                 "finishes": card.get("finishes", []),
             })
         if pdata.get("has_more") and pdata.get("next_page"):
-            time.sleep(RATE_LIMIT_DELAY)
             prints_uri = pdata["next_page"]
         else:
             prints_uri = None

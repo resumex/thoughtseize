@@ -14,25 +14,19 @@ Outputs JSON to stdout.
 """
 
 import json
-import time
 import re
-import subprocess
 import sys
+
+from api_client import get_json
+from scryfall_lookup import lookup_cards
 
 API_BASE = "https://json.edhrec.com"
 
 
 def fetch(url):
-    result = subprocess.run(
-        ["curl", "-s", url],
-        capture_output=True, text=True, timeout=30
-    )
-    if result.returncode != 0:
-        return {"error": f"curl failed: {result.stderr}"}
-    try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return {"error": "Invalid JSON response", "raw": result.stdout[:200]}
+    status, data = get_json(url)
+    if status != 200 or data is None:
+        return {"error": f"Request failed (HTTP {status}); EDHRec returns 403 for pages that don't exist"}
     return data
 
 
@@ -97,29 +91,17 @@ def match_theme(theme, tags):
 
 
 def scryfall_collection(names):
-    """Batch card lookup via Scryfall /cards/collection (75 per request)."""
+    """{name: {mv, type, oracle}} for cards Scryfall knows."""
     out = {}
-    # /cards/collection matches multi-face cards only by front-face name
-    names = list(dict.fromkeys(n.split(" // ")[0] for n in names))
-    for i in range(0, len(names), 75):
-        body = json.dumps({"identifiers": [{"name": n} for n in names[i:i + 75]]})
-        result = subprocess.run(
-            ["curl", "-s", "-X", "POST", "-H", "Content-Type: application/json",
-             "--data-binary", "@-", "https://api.scryfall.com/cards/collection"],
-            input=body, capture_output=True, text=True, timeout=60
-        )
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError:
+    for c in lookup_cards(list(dict.fromkeys(names))):
+        if c.get("object") == "error":
             continue
-        for c in data.get("data", []):
-            faces = c.get("card_faces") or []
-            oracle = c.get("oracle_text") or " // ".join(f.get("oracle_text", "") for f in faces)
-            entry = {"mv": c.get("cmc", 0), "type": c.get("type_line", ""), "oracle": oracle}
-            out[c.get("name", "")] = entry
-            # Let front-face names ("Fire") resolve too
-            out.setdefault(c.get("name", "").split(" // ")[0], entry)
-        time.sleep(0.2)
+        faces = c.get("card_faces") or []
+        oracle = c.get("oracle_text") or " // ".join(f.get("oracle_text", "") for f in faces)
+        entry = {"mv": c.get("cmc", 0), "type": c.get("type_line", ""), "oracle": oracle}
+        out[c.get("name", "")] = entry
+        # Let front-face names ("Fire") resolve too
+        out.setdefault(c.get("name", "").split(" // ")[0], entry)
     return out
 
 

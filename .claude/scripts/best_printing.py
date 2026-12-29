@@ -10,54 +10,31 @@ Selection logic:
 3. If a full_art or borderless printing is within $2 of cheapest, prefer it
 4. Output JSON with selected printing for each card
 
-Rate limits: 0.15s between requests, 2s between batches of 20.
+Rate limits and caching: see api_client.py.
 """
 
 import json
-import subprocess
 import sys
-import time
-from urllib.parse import quote
 
-API_BASE = "https://api.scryfall.com"
-RATE_LIMIT_DELAY = 0.15
-BATCH_DELAY = 2.0
-BATCH_SIZE = 20
-RATE_LIMIT_WAIT = 60
+from api_client import get_json
+from scryfall_lookup import lookup_cards
 
 
 def fetch(url):
-    result = subprocess.run(
-        ["curl", "-s", url],
-        capture_output=True, text=True, timeout=30
-    )
-    if result.returncode != 0:
-        return {"object": "error", "details": f"curl failed: {result.stderr}"}
-    try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return {"object": "error", "details": "Invalid JSON response"}
-    if data.get("status") == 429:
-        time.sleep(RATE_LIMIT_WAIT)
-        return fetch(url)
+    status, data = get_json(url)
+    if data is None:
+        return {"object": "error", "details": f"Request failed (HTTP {status})"}
     return data
 
 
-def encode_name(name):
-    return name.replace(" ", "+").replace("'", "%27")
-
-
-def get_printings(name):
-    encoded = encode_name(name)
-    url = f"{API_BASE}/cards/named?fuzzy={encoded}"
-    data = fetch(url)
+def get_printings(data):
+    """All printings of a card, given its Scryfall object from lookup_cards."""
     if data.get("object") == "error":
         return None, data.get("details", "Not found")
     prints_uri = data.get("prints_search_uri")
     if not prints_uri:
         return [data], None
     results = []
-    time.sleep(RATE_LIMIT_DELAY)
     while prints_uri:
         pdata = fetch(prints_uri)
         if pdata.get("object") == "error":
@@ -65,7 +42,6 @@ def get_printings(name):
         for card in pdata.get("data", []):
             results.append(card)
         if pdata.get("has_more") and pdata.get("next_page"):
-            time.sleep(RATE_LIMIT_DELAY)
             prints_uri = pdata["next_page"]
         else:
             prints_uri = None
@@ -157,12 +133,8 @@ def main():
         sys.exit(1)
 
     results = []
-    for i, name in enumerate(cards):
-        if i > 0:
-            delay = BATCH_DELAY if i % BATCH_SIZE == 0 else RATE_LIMIT_DELAY
-            time.sleep(delay)
-
-        printings, error = get_printings(name)
+    for i, (name, data) in enumerate(zip(cards, lookup_cards(cards))):
+        printings, error = get_printings(data)
         if error or not printings:
             results.append({"name": name, "error": error or "No printings found"})
             sys.stderr.write(f"[{i+1}/{len(cards)}] {name}: ERROR - {error}\n")
